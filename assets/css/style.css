@@ -876,6 +876,138 @@ table {
   background: var(--accent-dark);
   color: var(--text-primary);
 }
+.search-suggestions {
+  position: relative;
+  z-index: 5;
+  max-width: 44rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  margin-block-start: .4rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.search-suggestions[hidden] { display: none; }
+.search-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  padding: .7rem 1rem;
+  color: var(--color-text);
+  text-decoration: none;
+  border-block-end: 1px solid var(--color-border);
+}
+.search-suggestion:last-child { border-block-end: 0; }
+.search-suggestion:hover, .search-suggestion:focus-visible {
+  background: var(--color-surface-muted);
+  outline: 0;
+}
+.search-suggestion small, .search-suggestions-empty {
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+}
+.search-suggestions-empty { margin: 0; padding: .85rem 1rem; }
+
+/* قارئ المصحف الشريف */
+.mushaf-page { padding-block: var(--space-5) var(--space-7); }
+.mushaf-heading { margin-block-end: var(--space-5); }
+.mushaf-heading h1 { margin-block: .2rem var(--space-2); font-size: var(--fs-2xl); }
+.mushaf-eyebrow { margin: 0; color: var(--color-accent-dark); font-weight: 800; }
+.mushaf-audio-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 26rem);
+  align-items: center;
+  gap: var(--space-4);
+  margin-block-end: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-inline-start: 4px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.mushaf-audio-copy h2 { margin: .15rem 0; font-size: var(--fs-lg); }
+.mushaf-audio-status { margin: 0; color: var(--color-text-muted); }
+.mushaf-audio-player { min-width: 0; }
+.mushaf-audio-panel audio { display: block; width: 100%; min-width: 0; }
+.mushaf-audio-panel audio[hidden] { display: none; }
+.mushaf-audio-player .mushaf-audio-status { margin-block-start: .4rem; }
+.mushaf-playlist-panel {
+  margin-block-end: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.mushaf-playlist-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-end: var(--space-3); }
+.mushaf-playlist-heading h2 { margin: 0; font-size: var(--fs-lg); }
+.mushaf-playlist-count { color: var(--color-text-muted); font-size: var(--fs-sm); }
+.mushaf-playlist { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.mushaf-playlist-item button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: .75rem 1rem;
+  color: var(--color-text);
+  text-align: start;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.mushaf-playlist-item button:hover, .mushaf-playlist-item button:focus-visible { border-color: var(--color-accent); outline: 2px solid color-mix(in srgb, var(--color-accent) 30%, transparent); }
+.mushaf-playlist-item.is-current button { border-color: var(--color-accent); background: var(--color-surface-muted); }
+.mushaf-playlist-item small { color: var(--color-text-muted); white-space: nowrap; }
+.mushaf-playlist-empty { padding: .75rem 1rem; color: var(--color-text-muted); background: var(--color-surface-muted); border-radius: var(--radius-md); }
+.mushaf-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, .55fr);
+  gap: var(--space-3);
+  max-width: 52rem;
+  margin: 0 auto var(--space-4);
+}
+.mushaf-select-wrap, .mushaf-page-jump { display: grid; gap: .4rem; }
+.mushaf-select-wrap label, .mushaf-page-jump label { font-weight: 700; }
+.mushaf-page-input { display: flex; align-items: center; gap: .6rem; }
+.mushaf-page-input input { width: 7rem; }
+.mushaf-page-input span { color: var(--color-text-muted); white-space: nowrap; }
+.mushaf-page-frame {
+  display: grid;
+  place-items: center;
+  min-height: 18rem;
+  padding: clamp(.5rem, 3vw, 1.5rem);
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+.mushaf-page-frame img { display: block; width: min(100%, 34rem); height: auto; margin-inline: auto; }
+.mushaf-page-frame img[hidden] { display: none; }
+.mushaf-page-loading, .mushaf-page-error { margin: 0; text-align: center; color: var(--color-text-muted); }
+.mushaf-page-error[hidden] { display: none; }
+.mushaf-page-error p { margin-block: 0 var(--space-3); }
+.mushaf-status { margin-block: var(--space-3); text-align: center; font-weight: 700; }
+.mushaf-page-actions { display: flex; justify-content: center; gap: var(--space-3); }
+.mushaf-page-actions button { min-width: 8rem; }
+.mushaf-source { margin-block: var(--space-4) 0; text-align: center; font-size: var(--fs-sm); color: var(--color-text-muted); }
+.mushaf-source a { color: var(--color-primary); text-decoration: underline; text-underline-offset: .15em; }
+
+@media (max-width: 640px) {
+  .mushaf-page { padding-block-start: var(--space-4); }
+  .mushaf-heading h1 { font-size: var(--fs-xl); }
+  .mushaf-audio-panel { grid-template-columns: 1fr; gap: var(--space-3); padding: var(--space-3); }
+  .mushaf-playlist-panel { padding: var(--space-3); }
+  .mushaf-playlist-item button { align-items: flex-start; flex-direction: column; gap: .2rem; }
+  .mushaf-controls { grid-template-columns: 1fr; }
+  .mushaf-page-frame { min-height: 13rem; padding: .35rem; border-radius: var(--radius-md); }
+  .mushaf-page-actions button { min-width: 7rem; }
+}
+
 .hero-search .search-hint {
   margin-block-start: var(--space-3);
   font-size: var(--fs-sm);
@@ -1591,6 +1723,30 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   padding: var(--space-5);
+}
+.mosque-map {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin-block: var(--space-3) 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.mosque-map-action {
+  margin-block: var(--space-3) var(--space-5);
+  text-align: center;
+}
+.mosque-map-action .btn {
+  min-height: 48px;
+  max-width: 100%;
+}
+.mosque-map iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 18rem;
+  border: 0;
 }
 .reading-section,
 .downloads-section {
@@ -3781,6 +3937,75 @@ html[data-theme="dark"] {
 html[data-theme="dark"] body {
   background-color: var(--bg-color);
   color: var(--color-text);
+}
+
+/* صفحة تطبيق خُطبة */
+.khutba-page {
+  min-height: calc(100vh - 130px);
+  display: grid;
+  place-items: center;
+  padding-block: clamp(2rem, 7vw, 5rem);
+}
+.khutba-card {
+  width: min(100%, 720px);
+  padding: clamp(1.5rem, 6vw, 3.5rem);
+  text-align: center;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border, #d4dce5);
+  border-radius: 1.5rem;
+  box-shadow: 0 18px 50px rgb(20 37 62 / 10%);
+}
+.khutba-icon-wrap { width: 132px; height: 132px; margin: 0 auto 1rem; }
+.khutba-icon { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 28px; }
+.khutba-icon--dark { display: none; }
+html[data-theme="dark"] .khutba-icon--light { display: none; }
+html[data-theme="dark"] .khutba-icon--dark { display: block; }
+.khutba-eyebrow { color: var(--accent-color); font-weight: 700; letter-spacing: .04em; margin: .5rem 0; }
+.khutba-card h1 { color: var(--text-primary); font-size: clamp(2rem, 6vw, 3.2rem); margin: .4rem 0 1rem; line-height: 1.35; }
+.khutba-card h1 span { color: var(--accent-color); }
+.khutba-description { max-width: 34rem; margin: 0 auto; color: var(--text-secondary, #53657b); font-size: clamp(1.05rem, 3vw, 1.25rem); line-height: 1.9; }
+.khutba-status { display: inline-flex; align-items: center; gap: .55rem; margin: 1.35rem 0 .6rem; padding: .55rem 1rem; color: var(--text-primary); background: var(--color-surface-muted, #eef1f4); border-radius: 999px; font-weight: 700; }
+.khutba-status span { width: .65rem; height: .65rem; border-radius: 50%; background: var(--accent-color); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent); }
+.khutba-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin: 1rem 0 .4rem; }
+.khutba-actions .btn { min-width: 190px; min-height: 48px; display: inline-flex; justify-content: center; align-items: center; text-decoration: none; }
+.khutba-download[aria-disabled="true"] { opacity: .72; cursor: not-allowed; }
+.khutba-release-version { margin: .5rem 0; font-weight: 700; color: var(--text-primary); }
+.khutba-release-notes { color: var(--text-secondary, #53657b); line-height: 1.8; }
+.khutba-release-error { color: var(--color-danger, #a32222); }
+.khutba-beta { margin: 2rem auto 1.5rem; padding: 1.25rem; max-width: 520px; border-block-start: 1px solid var(--color-border, #d4dce5); }
+.khutba-beta h2 { color: var(--text-primary); font-size: 1.25rem; margin: .25rem 0 .5rem; }
+.khutba-beta p { margin: 0; color: var(--text-secondary, #53657b); line-height: 1.85; }
+.khutba-home { color: var(--text-primary); font-weight: 700; text-underline-offset: .2em; }
+@media (max-width: 480px) {
+  .khutba-card { border-radius: 1rem; }
+  .khutba-actions { flex-direction: column; }
+  .khutba-actions .btn { width: 100%; }
+}
+
+.app-release-admin-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 78px; }
+.app-release-admin-head .brand img { border-radius: 12px; }
+.app-release-admin { max-width: 900px; padding-block: clamp(1.5rem, 5vw, 3.5rem); }
+.app-release-admin-intro { margin-block-end: 1.5rem; }
+.app-release-admin-intro h1 { margin: .25rem 0 .6rem; color: var(--text-primary); font-size: clamp(1.8rem, 5vw, 2.5rem); }
+.app-release-admin-intro > p:last-child { color: var(--text-secondary, #53657b); line-height: 1.8; }
+.app-release-admin-card { margin-block: 1rem; padding: clamp(1rem, 4vw, 1.75rem); background: var(--color-surface, #fff); border: 1px solid var(--color-border, #d4dce5); border-radius: 1rem; box-shadow: 0 8px 28px rgb(20 37 62 / 7%); }
+.app-release-admin-card h2 { margin: 0 0 1.25rem; color: var(--text-primary); font-size: 1.35rem; }
+.app-release-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: .75rem; margin: 0; }
+.app-release-facts > div { padding: .85rem; border-radius: .75rem; background: var(--color-surface-muted, #f0f2f5); }
+.app-release-facts dt { margin-block-end: .35rem; color: var(--text-secondary, #53657b); font-size: .9rem; }
+.app-release-facts dd { margin: 0; color: var(--text-primary); font-weight: 700; }
+.app-release-file, .app-release-notes { margin-block: .8rem; line-height: 1.8; overflow-wrap: anywhere; }
+.app-release-status-form { display: grid; grid-template-columns: minmax(160px, 1fr) auto; align-items: end; gap: .75rem; margin-block-start: 1rem; padding-block-start: 1rem; border-block-start: 1px solid var(--color-border, #d4dce5); }
+.app-release-current-notes { grid-column: 1 / -1; margin: 0; }
+.app-release-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; }
+.app-release-limit, .app-release-public-link { color: var(--text-secondary, #53657b); line-height: 1.8; }
+.app-release-public-link { margin-block: 1.5rem; text-align: center; }
+.app-release-notice { margin-block: 1rem; padding: .85rem 1rem; color: var(--text-primary); background: var(--color-surface-muted, #eef1f4); border-radius: .75rem; }
+.app-release-notice--error { color: var(--color-danger, #a32222); }
+@media (max-width: 520px) {
+  .app-release-admin-head { min-height: 68px; }
+  .app-release-status-form { grid-template-columns: 1fr; }
+  .app-release-status-form .btn { width: 100%; }
 }
 
 html[data-theme="dark"] .site-header {

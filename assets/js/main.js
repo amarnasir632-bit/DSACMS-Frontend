@@ -10,10 +10,12 @@
      5) مشغّل الصوت الموحّد (Audio Player Controller)
      6) تهيئة كل صفحة بحسب data-page
    ========================================================================== */
-import { initNavbar } from "./components/navbar.js";
-import { initHomePage } from "./pages/home.js";
-import { initSearchPage } from "./pages/search.js";
-import { renderMarkdownToHtml } from "./utils/markdown.js";
+import { initNavbar } from "./components/navbar.js?v=20261210-mushaf-playlist";
+import { initHomePage } from "./pages/home.js?v=20261210-mushaf-playlist";
+import { initSearchPage } from "./pages/search.js?v=20261210-mushaf-playlist";
+import { initMushafPage } from "./pages/mushaf.js?v=20261210-mushaf-playlist";
+import { downloadWithProgress as downloadFileWithProgress } from "./core/api.js?v=20261210-mushaf-playlist";
+import { renderMarkdownToHtml } from "./utils/markdown.js?v=20261210-mushaf-playlist";
 
 try {
   const savedBase = localStorage.getItem("dsacms_api_base") || "";
@@ -68,70 +70,13 @@ function triggerBlobDownload(blob, filename) {
 }
 
 function downloadWithProgress(button, status) {
-  const primaryUrl = button.dataset.downloadUrl;
-  const backupUrl = button.dataset.backupDownloadUrl;
-  const downloadName = button.dataset.downloadName || "dsacms-download";
-
-  function runDownload(targetUrl, isBackup = false) {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("GET", targetUrl, true);
-      xhr.responseType = "blob";
-      button.disabled = true;
-      status.hidden = false;
-      status.textContent = isBackup ? "جارٍ التحميل من الأرشيف الاحتياطي…" : "جارٍ تجهيز التحميل…";
-      xhr.addEventListener("progress", (event) => {
-        if (event.lengthComputable && event.total > 0) {
-          const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
-          status.textContent = `جاري التحميل: ${percent}%`;
-          status.style.setProperty("--download-progress", `${percent}%`);
-        } else {
-          status.textContent = "جاري التحميل… حجم الملف غير متاح من الخادم";
-          status.style.removeProperty("--download-progress");
-        }
-      });
-      xhr.addEventListener("load", () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          triggerBlobDownload(xhr.response, downloadName);
-          status.textContent = "اكتمل التحميل.";
-          status.style.setProperty("--download-progress", "100%");
-          resolve();
-        } else {
-          reject(new Error(`Download failed: ${xhr.status}`));
-        }
-      });
-      xhr.addEventListener("error", () => reject(new Error("Download connection failed")));
-      xhr.addEventListener("abort", () => reject(new Error("Download aborted")));
-      xhr.send();
-    });
-  }
-
-  return runDownload(primaryUrl)
-    .catch((error) => {
-      if (backupUrl && backupUrl !== primaryUrl) {
-        console.warn("[Download Failover] فشل التحميل من الرابط الأساسي؛ الانتقال التلقائي للرابط الاحتياطي:", backupUrl);
-        return runDownload(backupUrl, true);
-      }
-      throw error;
-    })
-    .catch((error) => {
-      console.warn("XHR blob download failed, triggering direct attachment download:", error);
-      status.textContent = "جارٍ التحميل إلى جهازك…";
-      const fallbackUrl = primaryUrl || backupUrl;
-      if (fallbackUrl) {
-        const link = document.createElement("a");
-        link.href = fallbackUrl;
-        link.download = downloadName;
-        link.dataset.internalTrigger = "true";
-        link.style.display = "none";
-        document.body.appendChild(link);
-        link.click();
-        setTimeout(() => link.remove(), 3000);
-      }
-    })
-    .finally(() => {
-      button.disabled = false;
-    });
+  return downloadFileWithProgress({
+    primaryUrl: button.dataset.downloadUrl,
+    backupUrl: button.dataset.backupDownloadUrl,
+    filename: button.dataset.downloadName || "dsacms-download",
+    button,
+    statusElement: status,
+  });
 }
 
 /** تحديد الصفحة الحالية */
@@ -907,6 +852,7 @@ const ROLES = {
   admin: { label: "مدير النظام", home: "pages/dashboard.html" },
   site_admin: { label: "مدير الموقع", home: "pages/dashboard.html" },
   manager: { label: "مدير المحتوى", home: "pages/dashboard.html" },
+  app_developer: { label: "مطور تطبيقي", home: "admin/app-releases" },
   SHEIKH: { label: "الشيخ", home: "pages/dashboard.html" },
   viewer: { label: "مستخدم مباشر", home: "index.html" },
 };
@@ -2488,12 +2434,19 @@ function initLogin() {
   const form = $("#login-form");
   if (!form) return;
 
-  const goToDashboard = () => {
+  const goToDashboard = (user = getSession()) => {
+    if (String(user?.role || "").toLowerCase() === "app_developer") {
+      window.location.replace("/admin/app-releases");
+      return;
+    }
     window.location.replace("/pages/dashboard?auth=1");
   };
 
   const currentSession = getSession();
-  if (hasValidDashboardSession(currentSession)) {
+  if (String(currentSession?.role || "").toLowerCase() === "app_developer") {
+    goToDashboard(currentSession);
+    return;
+  } else if (hasValidDashboardSession(currentSession)) {
     goToDashboard();
     return;
   } else if (currentSession) {
@@ -3266,8 +3219,146 @@ async function initLecturesPage() {
   });
 }
 
+async function initMushafPlaylistAdmin() {
+  const tbody = $("#mushaf-playlist-tbody");
+  const status = $("#mushaf-playlist-status");
+  const importButton = $("#mushaf-playlist-import");
+  const materialSelect = $("#mushaf-playlist-material");
+  const startInput = $("#mushaf-playlist-start");
+  const endInput = $("#mushaf-playlist-end");
+  const addButton = $("#mushaf-playlist-add");
+  const saveButton = $("#mushaf-playlist-save");
+  if (!tbody || !status) return;
+
+  let items = [];
+  const setStatus = (message, isError = false) => {
+    status.hidden = !message;
+    status.textContent = message || "";
+    status.classList.toggle("is-error", isError);
+  };
+  const normalize = (value) => String(value || "")
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .normalize("NFD").replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا").toLocaleLowerCase("ar");
+  const rangeFor = (material) => {
+    const match = normalize(`${material?.title || ""} ${material?.description || ""}`).match(/(\d{1,3})\s*[-–—]\s*(\d{1,3})/);
+    if (!match) return null;
+    return { start: Math.min(Number(match[1]), Number(match[2])), end: Math.max(Number(match[1]), Number(match[2])) };
+  };
+  const recitationMaterials = () => loadContents().filter((material) => {
+    const category = normalize(material.categoryName);
+    return material.audio && material.status === "published" && category.includes("تلاو") && category.includes("بقر");
+  });
+  const populateMaterials = () => {
+    if (!materialSelect) return;
+    const selected = materialSelect.value;
+    const inPlaylist = new Set(items.map((item) => String(item.material_id ?? item.materialId)));
+    const options = recitationMaterials().filter((item) => !inPlaylist.has(String(item.id)));
+    materialSelect.innerHTML = '<option value="">اختر تسجيلاً صوتياً…</option>' + options.map((item) =>
+      `<option value="${escapeHTML(item.id)}">${escapeHTML(item.title)}</option>`
+    ).join("");
+    if (options.some((item) => String(item.id) === selected)) materialSelect.value = selected;
+  };
+  const render = () => {
+    items.sort((a, b) => Number(a.start_ayah ?? a.startAyah) - Number(b.start_ayah ?? b.startAyah));
+    tbody.innerHTML = items.length ? items.map((item, index) => `
+      <tr>
+        <td data-label="التسجيل">${escapeHTML(item.title || `تلاوة سورة البقرة — المقطع ${index + 1}`)}</td>
+        <td data-label="من آية"><input class="field" type="number" min="1" max="286" value="${Number(item.start_ayah ?? item.startAyah) || 1}" data-playlist-start="${escapeHTML(item.material_id ?? item.materialId)}" aria-label="بداية الآيات للتسجيل ${index + 1}"></td>
+        <td data-label="إلى آية"><input class="field" type="number" min="1" max="286" value="${Number(item.end_ayah ?? item.endAyah) || 1}" data-playlist-end="${escapeHTML(item.material_id ?? item.materialId)}" aria-label="نهاية الآيات للتسجيل ${index + 1}"></td>
+        <td data-label="إزالة"><button class="btn btn--danger-outline btn--sm" type="button" data-playlist-remove="${escapeHTML(item.material_id ?? item.materialId)}" aria-label="إزالة التسجيل ${escapeHTML(item.title || "من القائمة")}">إزالة</button></td>
+      </tr>`).join("") : '<tr><td colspan="4">لم تُضف تلاوات بعد. استورد الأجزاء الموجودة أو أضف تسجيلاً من المكتبة.</td></tr>';
+    populateMaterials();
+  };
+  const loadPlaylist = async () => {
+    const result = await fetchApi("/mushaf/playlist");
+    items = Array.isArray(result?.items) ? result.items : [];
+    render();
+  };
+
+  materialSelect?.addEventListener("change", () => {
+    const material = recitationMaterials().find((item) => String(item.id) === materialSelect.value);
+    const range = rangeFor(material);
+    startInput.value = range?.start || "";
+    endInput.value = range?.end || "";
+  });
+  addButton?.addEventListener("click", () => {
+    const material = recitationMaterials().find((item) => String(item.id) === materialSelect?.value);
+    const start = Number(startInput?.value);
+    const end = Number(endInput?.value);
+    if (!material || !Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 286 || start > end) {
+      setStatus("اختر تسجيلاً وحدد نطاق آيات صحيحاً من 1 إلى 286.", true);
+      return;
+    }
+    items.push({ material_id: material.id, title: material.title, start_ayah: start, end_ayah: end });
+    materialSelect.value = "";
+    startInput.value = "";
+    endInput.value = "";
+    setStatus("");
+    render();
+  });
+  tbody.addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-playlist-remove]");
+    if (!removeButton) return;
+    items = items.filter((item) => String(item.material_id ?? item.materialId) !== removeButton.dataset.playlistRemove);
+    setStatus("أزلت التسجيل من المسودة. اضغط «حفظ القائمة» لتطبيق التغيير.");
+    render();
+  });
+  importButton?.addEventListener("click", async () => {
+    importButton.disabled = true;
+    setStatus("جارٍ العثور على تلاوات سورة البقرة وترتيبها…");
+    try {
+      const result = await fetchApi("/mushaf/playlist/import-baqara", { method: "POST" });
+      items = Array.isArray(result?.items) ? result.items : [];
+      render();
+      setStatus(`تم إدراج ${items.length} أجزاء في القائمة وتصحيح عناوين التلاوة.`);
+      await loadRemoteData().catch((error) => console.warn("Playlist saved; failed to refresh cached materials", error));
+    } catch (error) {
+      setStatus(error.detail || error.message || "تعذر استيراد تسجيلات سورة البقرة.", true);
+    } finally {
+      importButton.disabled = false;
+    }
+  });
+  saveButton?.addEventListener("click", async () => {
+    const payload = items.map((item) => {
+      const id = String(item.material_id ?? item.materialId);
+      return {
+        material_id: id,
+        start_ayah: Number(Array.from(tbody.querySelectorAll("[data-playlist-start]")).find((input) => input.dataset.playlistStart === id)?.value ?? item.start_ayah ?? item.startAyah),
+        end_ayah: Number(Array.from(tbody.querySelectorAll("[data-playlist-end]")).find((input) => input.dataset.playlistEnd === id)?.value ?? item.end_ayah ?? item.endAyah),
+      };
+    });
+    saveButton.disabled = true;
+    setStatus("جارٍ حفظ قائمة التلاوة…");
+    try {
+      await fetchApi("/mushaf/playlist", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: payload }),
+      });
+      await loadPlaylist();
+      setStatus("تم حفظ القائمة؛ سيجري تشغيل الأجزاء حسب ترتيب الآيات.");
+    } catch (error) {
+      setStatus(error.detail || error.message || "تعذر حفظ قائمة التلاوة.", true);
+    } finally {
+      saveButton.disabled = false;
+    }
+  });
+
+  try {
+    await loadPlaylist();
+  } catch (error) {
+    setStatus(error.detail || "تعذر تحميل القائمة حالياً. يمكنك استيراد الأجزاء من مكتبة الموقع.", true);
+  }
+}
+
 async function initDashboard() {
   const session = getSession();
+  if (String(session?.role || "").toLowerCase() === "app_developer") {
+    window.location.replace("/admin/app-releases");
+    return;
+  }
   if (!hasValidDashboardSession(session)) {
     clearSession();
     window.location.replace("/pages/login?reason=auth");
@@ -3339,6 +3430,8 @@ async function initDashboard() {
   tabs.forEach((t) =>
     t.addEventListener("click", () => switchTab(t.dataset.tab))
   );
+
+  await initMushafPlaylistAdmin();
 
   /* ---- الدوال المساعدة ----
      إعادة رسم محتوى الجداول والإحصاءات */
@@ -3623,8 +3716,9 @@ async function initDashboard() {
       const request = new XMLHttpRequest();
       request.open("PUT", url);
       const isR2 = /r2\.cloudflarestorage\.com/i.test(url) || /X-Amz-Signature=/i.test(url);
-      if (uploadToken && !isR2) {
-        request.setRequestHeader("Authorization", `Bearer ${uploadToken}`);
+      const sessionToken = uploadToken || store.read(STORE.session, null)?.token;
+      if (sessionToken && !isR2) {
+        request.setRequestHeader("Authorization", `Bearer ${sessionToken}`);
       }
       if (!isR2) {
         if (contentType || file.type) {
@@ -4198,6 +4292,7 @@ async function initDashboard() {
             <td data-label="التصنيف">${c.icon} ${escapeHTML(c.name)}</td>
             <td data-label="عدد المواد">${count}</td>
             <td class="row-actions" data-label="إجراءات">
+              <button type="button" class="btn btn--outline btn--sm" data-cat-edit="${escapeHTML(c.id)}">تعديل الاسم</button>
               <button type="button" class="btn btn--danger-outline btn--sm" data-cat-delete="${escapeHTML(c.id)}" ${count ? "disabled" : ""}
                       ${count ? 'title="لا يمكن حذف تصنيف يحتوي على مواد"' : ""}>حذف</button>
             </td>
@@ -4208,6 +4303,41 @@ async function initDashboard() {
 
   if (catTbody) {
     catTbody.addEventListener("click", async (e) => {
+      const editBtn = e.target.closest("[data-cat-edit]");
+      if (editBtn) {
+        const id = editBtn.dataset.catEdit;
+        const cat = loadCategories().find((x) => String(x.id) === String(id));
+        if (!cat) return;
+        const name = window.prompt("اكتب اسم التصنيف الجديد:", cat.name)?.trim();
+        if (!name || name === cat.name) return;
+        if (loadCategories().some((item) => item.id !== cat.id && item.name.trim() === name)) {
+          showToast("يوجد تصنيف بهذا الاسم مسبقاً.", "error");
+          return;
+        }
+        editBtn.disabled = true;
+        try {
+          const updated = await fetchApi(`/categories/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+          });
+          saveCategories(loadCategories().map((item) => item.id === cat.id ? normalizeCategory(updated) : item));
+          saveContents(loadContents().map((item) => String(item.category) === String(id) ? { ...item, categoryName: name } : item));
+          if (cfCategory) {
+            const selected = cfCategory.value;
+            cfCategory.innerHTML = '<option value="">— اختر التصنيف —</option>' + loadCategories().map((item) => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)}</option>`).join("");
+            cfCategory.value = selected;
+          }
+          logAudit("UPDATE_CATEGORY", `${cat.name} ← ${name}`, "OK");
+          showToast("تم تعديل اسم التصنيف وتحديث المواد المرتبطة به.");
+          refreshAll();
+        } catch (error) {
+          showToast(error.message || "تعذر تعديل اسم التصنيف.", "error");
+        } finally {
+          editBtn.disabled = false;
+        }
+        return;
+      }
       const btn = e.target.closest("[data-cat-delete]");
       if (!btn || btn.disabled) return;
       const id = btn.dataset.catDelete;
@@ -4289,6 +4419,7 @@ async function initDashboard() {
                 <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير النظام</option>
                 <option value="site_admin" ${u.role === "site_admin" ? "selected" : ""}>مدير الموقع</option>
                 <option value="manager" ${u.role === "manager" ? "selected" : ""}>Content Manager</option>
+                <option value="app_developer" ${u.role === "app_developer" ? "selected" : ""}>مطور تطبيقي</option>
                 <option value="SHEIKH" ${u.role === "SHEIKH" ? "selected" : ""}>الشيخ</option>
                 <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Viewer</option>
               </select>
@@ -4505,6 +4636,8 @@ async function initDashboard() {
     PUBLISH_CONTENT: "نشر مادة",
     CREATE_CATEGORY: "إضافة تصنيف",
     DELETE_CATEGORY: "حذف تصنيف",
+    IMPORT_MUSHAF_RECITATION: "استيراد تلاوة المصحف",
+    UPDATE_MUSHAF_PLAYLIST: "تعديل قائمة تلاوة المصحف",
     CREATE_USER: "إنشاء مستخدم",
     UPDATE_USER_ROLE: "تعديل دور",
     UPDATE_USER_STATUS: "تغيير حالة مستخدم",
@@ -4545,11 +4678,210 @@ async function initDashboard() {
   refreshAll();
 }
 
+function initPageThemeToggle() {
+  const root = document.documentElement;
+  const key = "dsacms-theme";
+  let saved = null;
+  try { saved = localStorage.getItem(key); } catch (_) {}
+  root.dataset.theme = saved === "dark" || saved === "light"
+    ? saved
+    : (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const sync = () => {
+    const dark = root.dataset.theme === "dark";
+    document.querySelectorAll("[data-page-theme-toggle]").forEach((button) => {
+      button.setAttribute("aria-pressed", String(dark));
+      button.setAttribute("aria-label", dark ? "التبديل إلى الوضع الفاتح" : "التبديل إلى الوضع الداكن");
+      button.title = dark ? "الوضع الفاتح" : "الوضع الداكن";
+    });
+  };
+  document.querySelectorAll("[data-page-theme-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem(key, root.dataset.theme); } catch (_) {}
+      sync();
+    });
+  });
+  sync();
+}
+
+async function initKhutbaPage() {
+  initPageThemeToggle();
+  const download = $("#khutba-download");
+  const version = $("#khutba-release-version");
+  const notes = $("#khutba-release-notes");
+  const error = $("#khutba-release-error");
+  if (!download) return;
+  try {
+    const release = await fetchApi("/app-release", { timeout: 12000 });
+    if (release.status !== "published" || !release.apk_url) return;
+    download.href = release.apk_url;
+    download.download = `khutba-${release.version || "android"}.apk`;
+    download.removeAttribute("aria-disabled");
+    download.removeAttribute("tabindex");
+    download.textContent = "تحميل التطبيق (أندرويد)";
+    $(".khutba-status").innerHTML = "<span aria-hidden=\"true\"></span> متاح للتحميل";
+    if (release.version) {
+      version.textContent = `الإصدار ${release.version}`;
+      version.hidden = false;
+    }
+    if (release.release_notes) {
+      notes.textContent = release.release_notes;
+      notes.hidden = false;
+    }
+  } catch (fetchError) {
+    if (error) error.hidden = false;
+  }
+}
+
+function formatReleaseSize(bytes) {
+  const value = Number(bytes || 0);
+  return value ? `${(value / (1024 * 1024)).toFixed(1)} ميغابايت` : "—";
+}
+
+function formatReleaseDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+async function initAppReleaseAdmin() {
+  initPageThemeToggle();
+  const session = getSession();
+  const role = String(session?.role || "").toLowerCase();
+  if (!session?.token || !["admin", "site_admin", "app_developer"].includes(role)) {
+    window.location.replace("/pages/login?reason=app-release");
+    return;
+  }
+
+  const form = $("#app-release-upload-form");
+  const statusForm = $("#app-release-status-form");
+  const notice = $("#app-release-notice");
+  const current = $("#app-release-current");
+  const fileInput = $("#app-release-file");
+  let release = null;
+  const showNotice = (message, isError = false) => {
+    notice.textContent = message;
+    notice.hidden = false;
+    notice.classList.toggle("app-release-notice--error", isError);
+  };
+  const render = (item) => {
+    release = item;
+    const published = item.status === "published";
+    current.innerHTML = `
+      <dl class="app-release-facts">
+        <div><dt>الحالة</dt><dd><span class="badge ${published ? "badge--active" : "badge--inactive"}">${published ? "منشور" : "قريباً"}</span></dd></div>
+        <div><dt>رقم الإصدار</dt><dd>${escapeHTML(item.version || "لم يُرفع إصدار بعد")}</dd></div>
+        <div><dt>حجم الملف</dt><dd>${escapeHTML(formatReleaseSize(item.file_size))}</dd></div>
+        <div><dt>آخر رفع</dt><dd>${escapeHTML(formatReleaseDate(item.uploaded_at))}</dd></div>
+      </dl>
+      ${item.apk_url ? `<p class="app-release-file"><a href="${escapeHTML(item.apk_url)}" target="_blank" rel="noopener noreferrer">فتح ملف APK الحالي</a></p>` : ""}
+      ${item.release_notes ? `<p class="app-release-notes">${escapeHTML(item.release_notes)}</p>` : ""}`;
+    if (statusForm) {
+      statusForm.elements.status.value = item.status || "coming_soon";
+      statusForm.elements.version.value = item.version || "";
+      statusForm.elements.release_notes.value = item.release_notes || "";
+      statusForm.querySelector("[type=submit]").disabled = !item.r2_key;
+    }
+  };
+  try {
+    render(await fetchApi("/admin/app-release"));
+  } catch (fetchError) {
+    if (fetchError.status === 401) {
+      clearSession();
+      window.location.replace("/pages/login?reason=app-release");
+      return;
+    }
+    showNotice(fetchError.message || "تعذر تحميل بيانات الإصدار.", true);
+    return;
+  }
+
+  $("#app-release-logout")?.addEventListener("click", () => {
+    clearSession();
+    window.location.replace("/pages/login");
+  });
+  fileInput?.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    const hint = $("#app-release-file-hint");
+    if (!file) { hint.textContent = "اختر ملف APK، بحد أقصى 95 ميغابايت."; return; }
+    if (!file.name.toLowerCase().endsWith(".apk")) {
+      fileInput.value = "";
+      hint.textContent = "الملف يجب أن ينتهي بامتداد .apk.";
+      return;
+    }
+    if (file.size > 95 * 1024 * 1024) {
+      fileInput.value = "";
+      hint.textContent = "حجم الملف يتجاوز الحد الحالي، وهو 95 ميغابايت.";
+      return;
+    }
+    hint.textContent = `${file.name} — ${formatReleaseSize(file.size)}`;
+  });
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const file = fileInput?.files?.[0];
+    const versionValue = $("#app-release-upload-version").value.trim();
+    if (!file) { showNotice("اختر ملف APK أولاً.", true); return; }
+    if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(versionValue)) { showNotice("اكتب رقم الإصدار بصيغة مثل 1.0.0.", true); return; }
+    const submit = form.querySelector("[type=submit]");
+    submit.disabled = true;
+    showNotice("جارٍ رفع الملف وحفظ الإصدار…");
+    try {
+      const updated = await fetchApi("/admin/app-release/upload", {
+        method: "POST",
+        timeout: 180000,
+        headers: {
+          "Content-Type": "application/vnd.android.package-archive",
+          "X-App-Filename": file.name,
+          "X-App-File-Size": String(file.size),
+          "X-App-Version": versionValue,
+          "X-App-Status": $("#app-release-upload-status").value,
+          "X-Release-Notes": $("#app-release-upload-notes").value.trim(),
+        },
+        body: file,
+      });
+      render(updated);
+      fileInput.value = "";
+      $("#app-release-file-hint").textContent = "اختر ملف APK، بحد أقصى 95 ميغابايت.";
+      showNotice("تم رفع APK وحفظ بيانات الإصدار.");
+    } catch (uploadError) {
+      showNotice(uploadError.message || "تعذر رفع الملف. تحقق من الاتصال وحاول مجدداً.", true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  statusForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!release?.r2_key) return;
+    const submit = statusForm.querySelector("[type=submit]");
+    submit.disabled = true;
+    try {
+      const updated = await fetchApi("/admin/app-release", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: statusForm.elements.status.value,
+          version: statusForm.elements.version.value,
+          release_notes: statusForm.elements.release_notes.value,
+        }),
+      });
+      render(updated);
+      showNotice("تم تحديث حالة الإصدار.");
+    } catch (saveError) {
+      showNotice(saveError.message || "تعذر حفظ التغييرات.", true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 /* ----------------------------------------------------------------------
    11) نقطة الانطلاق حسب الصفحة
    ---------------------------------------------------------------------- */
 const bootstrap = async () => {
   try {
+    if (PAGE === "dashboard" && String(getSession()?.role || "").toLowerCase() === "app_developer") {
+      window.location.replace("/admin/app-releases");
+      return;
+    }
     const pagesUsingContent = ["index", "search", "detail", "dashboard", "lectures"];
     if (pagesUsingContent.includes(PAGE)) {
       await loadRemoteData();
@@ -4562,6 +4894,15 @@ const bootstrap = async () => {
         break;
       case "search":
         await initSearchPage({ contents: loadContents(), categories: loadCategories() });
+        break;
+      case "mushaf":
+        await initMushafPage();
+        break;
+      case "khutba":
+        await initKhutbaPage();
+        break;
+      case "app-release-admin":
+        await initAppReleaseAdmin();
         break;
       case "detail":
         await initDetail();
@@ -4819,80 +5160,20 @@ if (document.readyState === "loading") {
         }
 
         const backupUrl = button.dataset.backupDownloadUrl || "";
-        const directR2Url = unwrapDirectMediaUrl(backupUrl || rawUrl);
-        let downloadName = resolveAccurateFilename(button, rawUrl || directR2Url);
-        const edgeDownloadUrl = `/api/download?url=${encodeURIComponent(directR2Url)}&filename=${encodeURIComponent(downloadName)}`;
+        const downloadName = resolveAccurateFilename(button, rawUrl);
+        button.dataset.downloadName = downloadName;
 
-        function saveBlobAsFile(blob, finalName) {
-          const binaryBlob = new Blob([blob], { type: "application/octet-stream" });
-          const blobUrl = URL.createObjectURL(binaryBlob);
-          const a = document.createElement("a");
-          a.href = blobUrl;
-          a.download = finalName;
-          a.dataset.internalTrigger = "true";
-          a.style.display = "none";
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(() => {
-            a.remove();
-            URL.revokeObjectURL(blobUrl);
-          }, 5000);
-        }
-
-        function downloadViaXhr(targetUrl) {
-          return new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.open("GET", targetUrl, true);
-            xhr.responseType = "blob";
-
-            button.disabled = true;
-            status.hidden = false;
-            status.style.setProperty("--download-progress", "2%");
-            status.textContent = "جاري بدء التحميل: 0%...";
-
-            xhr.onprogress = (e) => {
-              if (e.lengthComputable && e.total > 0) {
-                const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
-                status.style.setProperty("--download-progress", `${pct}%`);
-                status.textContent = `جاري التحميل: ${pct}% (${formatBytesAr(e.loaded)} من ${formatBytesAr(e.total)})`;
-              } else {
-                status.style.setProperty("--download-progress", "65%");
-                status.textContent = `جاري التحميل: تم تنزيل ${formatBytesAr(e.loaded)}...`;
-              }
-            };
-
-            xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300 && xhr.response && xhr.response.size > 0) {
-                const respType = xhr.getResponseHeader("Content-Type") || xhr.response.type || "";
-                if (respType.includes("text/html")) {
-                  reject(new Error("HTML response instead of media"));
-                  return;
-                }
-                downloadName = resolveAccurateFilename(button, rawUrl || directR2Url, respType);
-                saveBlobAsFile(xhr.response, downloadName);
-                status.style.setProperty("--download-progress", "100%");
-                status.textContent = `تم التحميل بنجاح: ${downloadName} (${formatBytesAr(xhr.response.size)})`;
-                resolve();
-              } else {
-                reject(new Error(`HTTP ${xhr.status}`));
-              }
-            };
-
-            xhr.onerror = () => reject(new Error("XHR Network Error"));
-            xhr.send();
-          });
-        }
-
-        downloadViaXhr(directR2Url)
-          .catch(() => downloadViaXhr(edgeDownloadUrl))
-          .catch(() => {
-            status.style.setProperty("--download-progress", "100%");
-            status.textContent = `بدأ تنزيل "${downloadName}" في مدير تنزيلات الجهاز...`;
-            window.location.assign(edgeDownloadUrl);
-          })
-          .finally(() => {
-            button.disabled = false;
-          });
+        downloadFileWithProgress({
+          primaryUrl: rawUrl,
+          backupUrl,
+          filename: downloadName,
+          button,
+          statusElement: status,
+        }).catch((error) => {
+          console.error("تعذر تنزيل الملف", error);
+          status.hidden = false;
+          status.textContent = "تعذر تنزيل الملف حالياً. حاول مرة أخرى.";
+        });
       },
       true
     );
@@ -5081,8 +5362,9 @@ if (document.readyState === "loading") {
             if (!isDirectSignedR2) {
               const signedType = prepared.contentType || file.type || "application/octet-stream";
               xhr.setRequestHeader("Content-Type", signedType);
-              if (prepared.uploadToken) {
-                xhr.setRequestHeader("Authorization", `Bearer ${prepared.uploadToken}`);
+              const sessionToken = prepared.uploadToken || store.read(STORE.session, null)?.token;
+              if (sessionToken) {
+                xhr.setRequestHeader("Authorization", `Bearer ${sessionToken}`);
               }
             } else if (file.type) {
               // لروابط R2 المباشرة الموقعة بدون ContentType مقيد في التوقيع

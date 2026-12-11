@@ -3,8 +3,8 @@
  * Manages weekly lecture table with loading skeleton, empty state, and retry handling.
  */
 
-import { renderViewState, escapeHtml, formatDate } from "../core/ui-states.js";
-import { apiRequest } from "../core/api.js";
+import { renderViewState, escapeHtml, formatDate } from "../core/ui-states.js?v=20261210-mushaf-playlist";
+import { apiRequest } from "../core/api.js?v=20261210-mushaf-playlist";
 
 export async function initLecturesPage() {
   const tbody = document.getElementById("lectures-list") || document.getElementById("lectures-table-body");

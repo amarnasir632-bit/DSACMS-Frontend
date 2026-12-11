@@ -19,7 +19,35 @@ const PAGE_ALIASES = {
   "/account": "/pages/account.html",
   "/account.html": "/pages/account.html",
   "/pages/account": "/pages/account.html",
+  "/khutba": "/pages/khutba.html",
+  "/admin/app-releases": "/pages/app-release-admin.html",
 };
+
+const APP_RELEASE_MAX_BYTES = 95 * 1024 * 1024;
+
+async function ensureAppReleasesTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS app_releases (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    status TEXT NOT NULL DEFAULT 'coming_soon' CHECK (status IN ('coming_soon', 'published')),
+    version TEXT NOT NULL DEFAULT '',
+    release_notes TEXT NOT NULL DEFAULT '',
+    r2_key TEXT NOT NULL DEFAULT '',
+    apk_url TEXT NOT NULL DEFAULT '',
+    file_size INTEGER NOT NULL DEFAULT 0,
+    uploaded_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`).run();
+}
+
+function publicRelease(row, objectExists = false) {
+  const published = row?.status === "published" && row?.r2_key && row?.apk_url && objectExists;
+  return {
+    status: published ? "published" : "coming_soon",
+    version: published ? String(row.version || "") : "",
+    apk_url: published ? String(row.apk_url) : "",
+    release_notes: published ? String(row.release_notes || "") : "",
+  };
+}
 
 function withSecurityHeaders(response) {
   const headers = new Headers(response.headers);
@@ -37,7 +65,7 @@ function corsHeaders(origin = "*") {
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Upload-Token, Range, Accept",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Upload-Token, Range, Accept, X-App-Filename, X-App-File-Size, X-App-Version, X-App-Status, X-Release-Notes",
     "Access-Control-Expose-Headers": "Content-Length, Content-Type, Content-Disposition, Accept-Ranges, Content-Range",
   };
 }
@@ -191,6 +219,28 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
       status TEXT DEFAULT 'published',
       published_at TEXT DEFAULT (datetime('now')),
       created_at TEXT DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS mushaf_playlist_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      playlist_key TEXT NOT NULL DEFAULT 'baqarah-recitation',
+      material_id INTEGER NOT NULL,
+      surah_number INTEGER NOT NULL DEFAULT 2,
+      start_ayah INTEGER NOT NULL,
+      end_ayah INTEGER NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE (playlist_key, material_id)
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_releases (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      status TEXT NOT NULL DEFAULT 'coming_soon' CHECK (status IN ('coming_soon', 'published')),
+      version TEXT NOT NULL DEFAULT '',
+      release_notes TEXT NOT NULL DEFAULT '',
+      r2_key TEXT NOT NULL DEFAULT '',
+      apk_url TEXT NOT NULL DEFAULT '',
+      file_size INTEGER NOT NULL DEFAULT 0,
+      uploaded_at TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS lectures (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -391,6 +441,7 @@ async function handleDownloadProxy(request, env, url) {
   const finalFilename = `${cleanTitle}${ext}`;
   const asciiFallback = `media${ext}`;
   const contentDisposition = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(finalFilename)}`;
+  const rangeHeader = request.headers.get("Range");
 
   if (r2) {
     try {
@@ -400,19 +451,36 @@ async function handleDownloadProxy(request, env, url) {
       const r2Key = decodeURIComponent(mediaIndex >= 0
         ? parsedTarget.pathname.slice(mediaIndex + mediaPrefix.length)
         : parsedTarget.pathname.replace(/^\/+/, ""));
-      const obj = await r2.get(r2Key);
+      const meta = request.method === "HEAD" || rangeHeader ? await r2.head(r2Key) : null;
+      if ((request.method === "HEAD" || rangeHeader) && !meta) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
+      let range = null;
+      if (rangeHeader && meta) {
+        const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
+        if (!match || (!match[1] && !match[2])) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
+        const start = match[1] ? Number(match[1]) : Math.max(0, meta.size - Number(match[2]));
+        const end = match[1] ? Math.min(meta.size - 1, match[2] ? Number(match[2]) : meta.size - 1) : meta.size - 1;
+        if (start >= meta.size || end < start) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
+        range = { offset: start, length: end - start + 1 };
+      }
+      const obj = request.method === "HEAD" ? meta : await r2.get(r2Key, range ? { range } : {});
       if (obj) {
         const headers = new Headers(corsHeaders(origin));
         headers.set("Content-Type", "application/octet-stream");
         headers.set("Content-Disposition", contentDisposition);
-        if (obj.size) headers.set("Content-Length", String(obj.size));
-        return new Response(obj.body, { status: 200, headers });
+        headers.set("Accept-Ranges", "bytes");
+        headers.set("Cache-Control", "public, max-age=31536000");
+        if (range) {
+          headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${meta.size}`);
+          headers.set("Content-Length", String(range.length));
+        } else if (obj.size != null) headers.set("Content-Length", String(obj.size));
+        return new Response(request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers });
       }
     } catch (_) {}
   }
 
   const upstream = await fetch(targetUrl, {
-    headers: request.headers.get("Range") ? { Range: request.headers.get("Range") } : {},
+    method: request.method === "HEAD" ? "HEAD" : "GET",
+    headers: rangeHeader ? { Range: rangeHeader } : {},
   });
   const headers = new Headers(corsHeaders(origin));
   headers.set("Content-Type", "application/octet-stream");
@@ -420,7 +488,9 @@ async function handleDownloadProxy(request, env, url) {
   if (upstream.headers.get("Content-Length")) {
     headers.set("Content-Length", upstream.headers.get("Content-Length"));
   }
-  return new Response(upstream.body, { status: upstream.status, headers });
+  if (upstream.headers.get("Content-Range")) headers.set("Content-Range", upstream.headers.get("Content-Range"));
+  if (upstream.headers.get("Accept-Ranges")) headers.set("Accept-Ranges", upstream.headers.get("Accept-Ranges"));
+  return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
 }
 
 function normalizeGeminiAudioMime(rawMime, pathOrUrl = "") {
@@ -531,6 +601,131 @@ async function handleApiRoute(request, env, url, context) {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
   }
 
+  if (path === "/app-release" && method === "GET") {
+    if (!db) return jsonResponse({ error: "خدمة الإصدارات غير متاحة حالياً." }, 503, origin);
+    await ensureAppReleasesTable(db);
+    const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url FROM app_releases WHERE id = 1").first();
+    const objectExists = Boolean(row?.r2_key && r2 && await r2.head(row.r2_key));
+    return jsonResponse(publicRelease(row, objectExists), 200, origin);
+  }
+
+  if (["/admin/app-release", "/admin/app-release/upload"].includes(path)) {
+    if (!db) return jsonResponse({ error: "خدمة الإصدارات غير متاحة حالياً." }, 503, origin);
+    const actor = await getD1SessionUser(db, request).catch(() => null);
+    if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
+    if (!["admin", "site_admin", "app_developer"].includes(String(actor.role || "").toLowerCase())) {
+      return jsonResponse({ error: "ليس لديك صلاحية إدارة إصدارات التطبيق." }, 403, origin);
+    }
+    await ensureAppReleasesTable(db);
+
+    if (path === "/admin/app-release" && method === "GET") {
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      return jsonResponse(row || { status: "coming_soon", version: "", release_notes: "", r2_key: "", apk_url: "", file_size: 0, uploaded_at: null }, 200, origin);
+    }
+
+    if (path === "/admin/app-release" && method === "PATCH") {
+      const body = await request.json().catch(() => ({}));
+      const existing = await db.prepare("SELECT * FROM app_releases WHERE id = 1").first();
+      const status = String(body.status || existing?.status || "coming_soon");
+      const version = String(body.version ?? existing?.version ?? "").trim();
+      const notes = String(body.release_notes ?? existing?.release_notes ?? "").trim().slice(0, 4000);
+      if (!["coming_soon", "published"].includes(status)) return jsonResponse({ error: "حالة الإصدار غير معروفة." }, 400, origin);
+      if (version && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) return jsonResponse({ error: "اكتب رقم الإصدار بصيغة مثل 1.0.0." }, 400, origin);
+      if (version && existing?.version && version !== existing.version) return jsonResponse({ error: "ارفع ملف APK جديداً عند تغيير رقم الإصدار." }, 400, origin);
+      if (status === "published" && (!existing?.r2_key || !version || !r2 || !(await r2.head(existing.r2_key)))) return jsonResponse({ error: "ارفع ملف APK ورقم إصدار قبل نشره." }, 400, origin);
+      await db.prepare(`INSERT INTO app_releases (id, status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status, version=excluded.version, release_notes=excluded.release_notes,
+          r2_key=excluded.r2_key, apk_url=excluded.apk_url, file_size=excluded.file_size, uploaded_at=excluded.uploaded_at, updated_at=datetime('now')`)
+        .bind(status, version, notes, existing?.r2_key || "", existing?.apk_url || "", Number(existing?.file_size || 0), existing?.uploaded_at || null).run();
+      await writeAuditLog(db, request, "UPDATE_APP_RELEASE", `${status}:${version}`);
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      return jsonResponse(row, 200, origin);
+    }
+
+    if (path === "/admin/app-release/upload" && method === "POST") {
+      if (!r2) return jsonResponse({ error: "تخزين R2 غير متاح حالياً." }, 503, origin);
+      const filename = String(request.headers.get("X-App-Filename") || "").trim();
+      const version = String(request.headers.get("X-App-Version") || "").trim();
+      const releaseNotes = String(request.headers.get("X-Release-Notes") || "").trim().slice(0, 4000);
+      const desiredStatus = String(request.headers.get("X-App-Status") || "coming_soon");
+      const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const size = Number(request.headers.get("Content-Length") || request.headers.get("X-App-File-Size") || 0);
+      if (!/\.apk$/i.test(filename)) return jsonResponse({ error: "اختر ملفاً بامتداد APK فقط." }, 415, origin);
+      if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) return jsonResponse({ error: "اكتب رقم الإصدار بصيغة مثل 1.0.0." }, 400, origin);
+      if (!["coming_soon", "published"].includes(desiredStatus)) return jsonResponse({ error: "حالة الإصدار غير معروفة." }, 400, origin);
+      if (!["application/vnd.android.package-archive", "application/octet-stream"].includes(contentType)) return jsonResponse({ error: "نوع الملف غير مدعوم؛ ارفع ملف APK." }, 415, origin);
+      if (!Number.isFinite(size) || size < 1) return jsonResponse({ error: "تعذر تحديد حجم الملف." }, 400, origin);
+      if (size > APP_RELEASE_MAX_BYTES) return jsonResponse({ error: "الحد الأقصى لحجم APK هو 95 ميغابايت حالياً." }, 413, origin);
+      if (!request.body) return jsonResponse({ error: "ملف APK فارغ أو غير قابل للقراءة." }, 400, origin);
+
+      const sourceReader = request.body.getReader();
+      const prefixChunks = [];
+      const signature = [];
+      while (signature.length < 4) {
+        const part = await sourceReader.read();
+        if (part.done) break;
+        prefixChunks.push(part.value);
+        for (const byte of part.value) {
+          signature.push(byte);
+          if (signature.length === 4) break;
+        }
+      }
+      if (signature.length < 4 || signature[0] !== 0x50 || signature[1] !== 0x4b || signature[2] !== 0x03 || signature[3] !== 0x04) {
+        await sourceReader.cancel().catch(() => {});
+        return jsonResponse({ error: "محتوى الملف لا يبدو ملف APK صالحاً." }, 415, origin);
+      }
+      let prefixIndex = 0;
+      const replayBody = new ReadableStream({
+        async pull(controller) {
+          if (prefixIndex < prefixChunks.length) {
+            controller.enqueue(prefixChunks[prefixIndex++]);
+            return;
+          }
+          const part = await sourceReader.read();
+          if (part.done) controller.close();
+          else controller.enqueue(part.value);
+        },
+        cancel(reason) { return sourceReader.cancel(reason); },
+      });
+
+      const key = `apps/khutba/${version}/${crypto.randomUUID()}.apk`;
+      let streamedBytes = 0;
+      const boundedBody = replayBody.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          streamedBytes += chunk.byteLength;
+          if (streamedBytes > APP_RELEASE_MAX_BYTES) throw new Error("APP_RELEASE_TOO_LARGE");
+          controller.enqueue(chunk);
+        },
+      }));
+      try {
+        await r2.put(key, boundedBody, { httpMetadata: { contentType: "application/vnd.android.package-archive", cacheControl: "public, max-age=31536000, immutable" } });
+      } catch (uploadError) {
+        if (streamedBytes > APP_RELEASE_MAX_BYTES) {
+          await r2.delete(key).catch(() => {});
+          return jsonResponse({ error: "الحد الأقصى لحجم APK هو 95 ميغابايت حالياً." }, 413, origin);
+        }
+        throw uploadError;
+      }
+      if (streamedBytes !== size) {
+        await r2.delete(key).catch(() => {});
+        return jsonResponse({ error: "حجم الملف المرسل لا يطابق الحجم المحدد." }, 400, origin);
+      }
+      const apkUrl = `${url.origin}/api/media/${key}`;
+      const uploadedAt = new Date().toISOString();
+      await db.prepare(`INSERT INTO app_releases (id, status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status, version=excluded.version, release_notes=excluded.release_notes,
+          r2_key=excluded.r2_key, apk_url=excluded.apk_url, file_size=excluded.file_size, uploaded_at=excluded.uploaded_at, updated_at=datetime('now')`)
+        .bind(desiredStatus, version, releaseNotes, key, apkUrl, size, uploadedAt).run();
+      await writeAuditLog(db, request, "UPLOAD_APP_RELEASE", `${version}:${size}`);
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      return jsonResponse(row, 201, origin);
+    }
+
+    return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
+  }
+
   // أبقِ ترحيل قاعدة البيانات صريحاً؛ تشغيل DDL مع كل طلب API يسبب تعارضات ويعطل القراءة.
   if (path === "/init-d1") {
     if (!db) {
@@ -593,7 +788,11 @@ async function handleApiRoute(request, env, url, context) {
     if (!r2) {
       return jsonResponse({ error: "حاوية R2 غير مربوطة بعد في إعدادات Cloudflare Bindings" }, 503, origin);
     }
+    const uploader = db ? await getD1SessionUser(db, request).catch(() => null) : null;
+    if (!uploader) return jsonResponse({ error: "authentication is required" }, 401, origin);
+    if (!["admin", "site_admin", "manager"].includes(String(uploader.role || "").toLowerCase())) return jsonResponse({ error: "forbidden" }, 403, origin);
     const key = url.searchParams.get("key") || `media/audio/${Date.now()}.mp3`;
+    if (!/^media\/(?:audio|books)\/[A-Za-z0-9._/-]{1,220}$/.test(key) || key.includes("..")) return jsonResponse({ error: "مسار التخزين غير صالح." }, 400, origin);
     const contentType = request.headers.get("Content-Type") || "application/octet-stream";
     await r2.put(key, request.body, {
       httpMetadata: { contentType },
@@ -823,6 +1022,8 @@ async function handleApiRoute(request, env, url, context) {
         const username = String(b.username || b.email || "").trim().toLowerCase();
         const password = String(b.password || "");
         const email = String(b.email || (username.includes("@") ? username : `${username}@dsacms.local`)).trim().toLowerCase();
+        const allowedRoles = ["admin", "site_admin", "manager", "SHEIKH", "sheikh", "viewer", "app_developer"];
+        if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
         if (!username || password.length < 8) return jsonResponse({ error: "username and a password of at least 8 characters are required" }, 400, origin);
         try {
           const result = await db.prepare("INSERT INTO users (name, email, username, password_hash, role, status) VALUES (?, ?, ?, ?, ?, 'active')")
@@ -841,6 +1042,8 @@ async function handleApiRoute(request, env, url, context) {
       }
       if (userId && ["PUT", "PATCH"].includes(method)) {
         const b = await request.json().catch(() => ({}));
+        const allowedRoles = ["admin", "site_admin", "manager", "SHEIKH", "sheikh", "viewer", "app_developer"];
+        if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
         const existing = await db.prepare("SELECT * FROM users WHERE id = ?").bind(decodeURIComponent(userId)).first();
         if (!existing) return jsonResponse({ error: "المستخدم غير موجود" }, 404, origin);
         const passwordHash = b.password ? await sha256Hex(String(b.password)) : existing.password_hash;
@@ -889,7 +1092,7 @@ async function handleApiRoute(request, env, url, context) {
         };
         const ext = String(url.searchParams.get("ext") || "").toLowerCase();
         const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-        const size = Number(request.headers.get("Content-Length") || 0);
+      const size = Number(request.headers.get("Content-Length") || request.headers.get("X-App-File-Size") || 0);
         const r2 = getR2Binding(env);
         if (!audioTypes[ext]) return jsonResponse({ error: "صيغة الصوت غير مدعومة. استخدم MP3 أو M4A أو AAC أو WAV أو OGG أو OPUS أو FLAC أو 3GP." }, 415, origin);
         if (!audioTypes[ext].includes(contentType)) return jsonResponse({ error: "نوع الملف لا يطابق امتداد الصوت." }, 415, origin);
@@ -966,15 +1169,167 @@ async function handleApiRoute(request, env, url, context) {
       path === "/categories" || path.startsWith("/categories/") ||
       path === "/materials" || path.startsWith("/materials/") ||
       path === "/lectures" || path.startsWith("/lectures/") ||
+      path.startsWith("/mushaf/playlist") ||
       (path.startsWith("/questions/") && path !== "/questions")
     );
     if (protectedWrite) {
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      const allowedRoles = path.startsWith("/materials") || path.startsWith("/lectures")
+      const allowedRoles = path.startsWith("/materials") || path.startsWith("/lectures") || path.startsWith("/mushaf/playlist")
         ? ["admin", "site_admin", "manager"]
         : ["admin", "site_admin"];
       if (!allowedRoles.includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+    }
+
+    if (path === "/mushaf/playlist" && method === "GET") {
+      try {
+        const { results = [] } = await db.prepare(`
+          SELECT p.material_id, p.surah_number, p.start_ayah, p.end_ayah, p.position,
+                 m.title, m.description, m.audio_url, m.duration
+          FROM mushaf_playlist_items p
+          INNER JOIN materials m ON m.id = p.material_id
+          WHERE p.playlist_key = 'baqarah-recitation'
+            AND LOWER(COALESCE(m.status, 'published')) = 'published'
+            AND COALESCE(m.audio_url, '') <> ''
+          ORDER BY p.start_ayah ASC, p.position ASC
+        `).all();
+        return jsonResponse({
+          title: "تلاوة سورة البقرة كاملة",
+          surah_number: 2,
+          items: results || [],
+        }, 200, origin);
+      } catch (error) {
+        console.error("Unable to load Mushaf playlist", error?.message || error);
+        return jsonResponse({ title: "تلاوة سورة البقرة كاملة", surah_number: 2, items: [], needs_setup: true }, 200, origin);
+      }
+    }
+
+    if (path === "/mushaf/playlist/import-baqara" && method === "POST") {
+      await db.prepare(`CREATE TABLE IF NOT EXISTS mushaf_playlist_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_key TEXT NOT NULL DEFAULT 'baqarah-recitation',
+        material_id INTEGER NOT NULL,
+        surah_number INTEGER NOT NULL DEFAULT 2,
+        start_ayah INTEGER NOT NULL,
+        end_ayah INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE (playlist_key, material_id)
+      )`).run();
+
+      const normalizeArabic = (value) => String(value || "")
+        .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+        .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+        .normalize("NFD")
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+        .replace(/[أإآٱ]/g, "ا")
+        .toLocaleLowerCase("ar");
+      const { results = [] } = await db.prepare(`
+        SELECT m.id, m.title, m.description, m.audio_url, m.duration,
+               COALESCE(c.name, m.category_name, '') AS category_name
+        FROM materials m
+        LEFT JOIN categories c ON c.id = m.category_id
+        WHERE LOWER(COALESCE(m.status, 'published')) = 'published'
+          AND COALESCE(m.audio_url, '') <> ''
+      `).all();
+      const entries = [];
+      for (const row of results || []) {
+        const category = normalizeArabic(row.category_name);
+        if (!category.includes("تلاو") || !category.includes("بقر")) continue;
+        const text = normalizeArabic(`${row.title || ""} ${row.description || ""}`);
+        if (!text.includes("بقر")) continue;
+        const range = text.match(/(\d{1,3})\s*[-–—]\s*(\d{1,3})/);
+        if (!range) continue;
+        const a = Number(range[1]);
+        const b = Number(range[2]);
+        const startAyah = Math.min(a, b);
+        const endAyah = Math.max(a, b);
+        if (startAyah < 1 || endAyah > 286 || startAyah === endAyah) continue;
+        entries.push({ ...row, startAyah, endAyah });
+      }
+      entries.sort((a, b) => a.startAyah - b.startAyah || a.endAyah - b.endAyah);
+      let nextAyah = 1;
+      for (const entry of entries) {
+        if (entry.startAyah !== nextAyah) {
+          return jsonResponse({
+            error: `تعذر استيراد القائمة كاملة: يوجد تكرار أو فجوة قرب الآية ${nextAyah}. راجع نطاقات الآيات في عناوين التسجيلات.`,
+          }, 422, origin);
+        }
+        nextAyah = entry.endAyah + 1;
+      }
+      if (!entries.length || nextAyah !== 287) {
+        return jsonResponse({ error: "لم أجد تلاوات منشورة بتصنيف «تلاوة سورة البقرة» تغطي الآيات 1 إلى 286 كاملة." }, 422, origin);
+      }
+
+      const statements = [db.prepare("DELETE FROM mushaf_playlist_items WHERE playlist_key = 'baqarah-recitation'")];
+      entries.forEach((entry, index) => {
+        const title = `تلاوة سورة البقرة — الآيات ${entry.startAyah}-${entry.endAyah}`;
+        const description = `تلاوة سورة البقرة من الآية ${entry.startAyah} إلى الآية ${entry.endAyah} بصوت الشيخ محمد أحمد الهادي الكرار.`;
+        statements.push(db.prepare("UPDATE materials SET title = ?, description = ? WHERE id = ?")
+          .bind(title, description, entry.id));
+        statements.push(db.prepare(`INSERT INTO mushaf_playlist_items
+          (playlist_key, material_id, surah_number, start_ayah, end_ayah, position)
+          VALUES ('baqarah-recitation', ?, 2, ?, ?, ?)`)
+          .bind(entry.id, entry.startAyah, entry.endAyah, index + 1));
+      });
+      await db.batch(statements);
+      await writeAuditLog(db, request, "IMPORT_MUSHAF_RECITATION", `${entries.length} أجزاء لسورة البقرة`);
+      const { results: saved = [] } = await db.prepare(`
+        SELECT p.material_id, p.surah_number, p.start_ayah, p.end_ayah, p.position,
+               m.title, m.description, m.audio_url, m.duration
+        FROM mushaf_playlist_items p INNER JOIN materials m ON m.id = p.material_id
+        WHERE p.playlist_key = 'baqarah-recitation'
+        ORDER BY p.start_ayah ASC
+      `).all();
+      return jsonResponse({ title: "تلاوة سورة البقرة كاملة", surah_number: 2, items: saved || [] }, 200, origin);
+    }
+
+    if (path === "/mushaf/playlist" && method === "PUT") {
+      const body = await request.json().catch(() => ({}));
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length > 100) return jsonResponse({ error: "عدد المقاطع أكبر من الحد المسموح." }, 400, origin);
+      const normalizedItems = items.map((item) => ({
+        materialId: String(item.material_id || item.materialId || ""),
+        startAyah: Number(item.start_ayah ?? item.startAyah),
+        endAyah: Number(item.end_ayah ?? item.endAyah),
+      })).sort((a, b) => a.startAyah - b.startAyah);
+      const ids = new Set();
+      let nextAyah = 1;
+      for (const item of normalizedItems) {
+        if (!item.materialId || ids.has(item.materialId) || !Number.isInteger(item.startAyah) || !Number.isInteger(item.endAyah) ||
+            item.startAyah < 1 || item.endAyah > 286 || item.startAyah > item.endAyah || item.startAyah !== nextAyah) {
+          return jsonResponse({ error: `تأكد من عدم تكرار التسجيلات أو وجود فجوات في نطاق الآيات؛ المتوقع أن يبدأ المقطع التالي من الآية ${nextAyah}.` }, 400, origin);
+        }
+        ids.add(item.materialId);
+        nextAyah = item.endAyah + 1;
+      }
+      if (normalizedItems.length && nextAyah !== 287) return jsonResponse({ error: `القائمة لا تغطي سورة البقرة كاملة؛ آخر آية محفوظة هي ${nextAyah - 1} من 286.` }, 400, origin);
+      if (normalizedItems.length) {
+        const placeholders = normalizedItems.map(() => "?").join(",");
+        const { results: validMaterials = [] } = await db.prepare(`SELECT id FROM materials
+          WHERE id IN (${placeholders}) AND LOWER(COALESCE(status, 'published')) = 'published'
+            AND COALESCE(audio_url, '') <> ''`).bind(...normalizedItems.map((item) => item.materialId)).all();
+        if (validMaterials.length !== normalizedItems.length) return jsonResponse({ error: "بعض التسجيلات غير موجودة أو غير منشورة أو لا تحتوي ملفاً صوتياً." }, 400, origin);
+      }
+      await db.prepare(`CREATE TABLE IF NOT EXISTS mushaf_playlist_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_key TEXT NOT NULL DEFAULT 'baqarah-recitation',
+        material_id INTEGER NOT NULL,
+        surah_number INTEGER NOT NULL DEFAULT 2,
+        start_ayah INTEGER NOT NULL,
+        end_ayah INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now')),
+        UNIQUE (playlist_key, material_id)
+      )`).run();
+      const statements = [db.prepare("DELETE FROM mushaf_playlist_items WHERE playlist_key = 'baqarah-recitation'")];
+      normalizedItems.forEach((item, index) => statements.push(db.prepare(`INSERT INTO mushaf_playlist_items
+        (playlist_key, material_id, surah_number, start_ayah, end_ayah, position)
+        VALUES ('baqarah-recitation', ?, 2, ?, ?, ?)`)
+        .bind(item.materialId, item.startAyah, item.endAyah, index + 1)));
+      await db.batch(statements);
+      await writeAuditLog(db, request, "UPDATE_MUSHAF_PLAYLIST", `${normalizedItems.length} مقاطع`);
+      return jsonResponse({ ok: true, items: normalizedItems }, 200, origin);
     }
 
     if (path === "/categories" && method === "GET") {
@@ -1001,10 +1356,12 @@ async function handleApiRoute(request, env, url, context) {
     if (path.startsWith("/categories/") && (method === "PUT" || method === "PATCH")) {
       const id = path.split("/")[2];
       const b = await request.json();
-      await db
-        .prepare("UPDATE categories SET name = COALESCE(?, name), description = COALESCE(?, description), icon = COALESCE(?, icon) WHERE id = ?")
-        .bind(b.name || b.title || null, b.description ?? null, b.icon ?? null, id)
-        .run();
+      await db.batch([
+        db.prepare("UPDATE categories SET name = COALESCE(?, name), description = COALESCE(?, description), icon = COALESCE(?, icon) WHERE id = ?")
+          .bind(b.name || b.title || null, b.description ?? null, b.icon ?? null, id),
+        db.prepare("UPDATE materials SET category_name = (SELECT name FROM categories WHERE id = ?) WHERE CAST(category_id AS TEXT) = ?")
+          .bind(id, String(id)),
+      ]);
       const updated = await db.prepare("SELECT * FROM categories WHERE id = ?").bind(id).first();
       await writeAuditLog(db, request, "UPDATE_CATEGORY", updated?.name || id);
       return jsonResponse(updated, 200, origin);

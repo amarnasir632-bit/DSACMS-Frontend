@@ -23,6 +23,8 @@ export async function onRequestGet(context) {
     sitemapEntry(`${siteOrigin}/pages/search.html`),
     sitemapEntry(`${siteOrigin}/pages/questions.html`),
     sitemapEntry(`${siteOrigin}/pages/lectures.html`),
+    sitemapEntry(`${siteOrigin}/pages/mushaf.html`),
+    sitemapEntry(`${siteOrigin}/khutba`),
   ];
 
   try {

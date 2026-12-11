@@ -3,9 +3,9 @@
  * Manages search filters, keyword query, audio filter, and multi-state view machine.
  */
 
-import { renderViewState, filterPublicMaterials, escapeHtml, formatDuration, formatDate } from "../core/ui-states.js";
-import { apiRequest, resolveMediaUrl, resolveDownloadUrl, downloadWithProgress } from "../core/api.js";
-import { renderMiniPlayer } from "../components/audio-player.js";
+import { renderViewState, filterPublicMaterials, escapeHtml, formatDuration, formatDate } from "../core/ui-states.js?v=20261210-mushaf-playlist";
+import { apiRequest, resolveMediaUrl, resolveDownloadUrl, downloadWithProgress } from "../core/api.js?v=20261210-mushaf-playlist";
+import { renderMiniPlayer } from "../components/audio-player.js?v=20261210-mushaf-playlist";
 
 const ICONS = {
   author: `<svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
@@ -18,6 +18,7 @@ export async function initSearchPage(storeData = {}) {
   const countEl = document.getElementById("results-count");
   const countNum = document.getElementById("count-num");
   const qInput = document.getElementById("search-q") || document.getElementById("search-query");
+  const suggestionsEl = document.getElementById("search-suggestions");
   const form = document.getElementById("search-form");
   const catSel = document.getElementById("filter-category") || document.getElementById("search-category");
   const mediaSel = document.getElementById("filter-media") || document.getElementById("search-media");
@@ -164,6 +165,32 @@ export async function initSearchPage(storeData = {}) {
     });
   }
 
+  function updateSuggestions() {
+    if (!qInput || !suggestionsEl) return;
+    const normalizeArabic = (value) => String(value || "")
+      .normalize("NFD")
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+      .replace(/[أإآٱ]/g, "ا")
+      .toLocaleLowerCase("ar")
+      .trim();
+    const query = normalizeArabic(qInput.value);
+    if (!query) {
+      suggestionsEl.hidden = true;
+      suggestionsEl.innerHTML = "";
+      qInput.removeAttribute("aria-expanded");
+      return;
+    }
+
+    const matches = allMaterials
+      .filter((item) => normalizeArabic(item.title).startsWith(query))
+      .slice(0, 8);
+    suggestionsEl.innerHTML = matches.length
+      ? matches.map((item, index) => `<a class="search-suggestion" role="option" aria-selected="false" href="content-detail.html?id=${encodeURIComponent(item.id)}" data-suggestion-index="${index}"><span>${escapeHtml(item.title || "مادة بدون عنوان")}</span><small>${escapeHtml(item.author || "الشيخ محمد أحمد الهادي")}</small></a>`).join("")
+      : `<p class="search-suggestions-empty">لا توجد عناوين تبدأ بهذه الحروف.</p>`;
+    suggestionsEl.hidden = false;
+    qInput.setAttribute("aria-expanded", "true");
+  }
+
   if (form) {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -178,8 +205,31 @@ export async function initSearchPage(storeData = {}) {
   if (qInput) {
     let debounceTimer;
     qInput.addEventListener("input", () => {
+      updateSuggestions();
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(runSearch, 300);
+    });
+    qInput.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        if (suggestionsEl) suggestionsEl.hidden = true;
+        qInput.setAttribute("aria-expanded", "false");
+      }
+      if (event.key === "ArrowDown" && suggestionsEl && !suggestionsEl.hidden) {
+        const first = suggestionsEl.querySelector(".search-suggestion");
+        if (first) { event.preventDefault(); first.focus(); }
+      }
+    });
+  }
+
+  if (suggestionsEl) {
+    suggestionsEl.addEventListener("click", (event) => {
+      if (event.target.closest(".search-suggestion")) suggestionsEl.hidden = true;
+    });
+    document.addEventListener("click", (event) => {
+      if (!event.target.closest("#search-form")) {
+        suggestionsEl.hidden = true;
+        if (qInput) qInput.setAttribute("aria-expanded", "false");
+      }
     });
   }
 

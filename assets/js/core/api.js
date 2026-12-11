@@ -199,6 +199,82 @@ export function downloadWithProgress({
 
   const targetPrimary = resolveTarget(primaryUrl);
   const targetBackup = resolveTarget(backupUrl);
+  let activeDownloadXhr = null;
+  let resumeButton = null;
+
+  const downloadResumable = async (targetUrl) => {
+    let totalBytes = 0;
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("dsacms-downloads", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("chunks");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const key = `${targetUrl}|${finalFilename}`;
+    const transaction = (mode) => db.transaction("chunks", mode).objectStore("chunks");
+    const getSaved = (storeKey) => new Promise((resolve, reject) => {
+      const request = transaction("readonly").get(storeKey);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const save = (storeKey, value) => new Promise((resolve, reject) => {
+      const request = transaction("readwrite").put(value, storeKey);
+      request.onsuccess = resolve;
+      request.onerror = () => reject(request.error);
+    });
+    const remove = (storeKey) => new Promise((resolve, reject) => {
+      const request = transaction("readwrite").delete(storeKey);
+      request.onsuccess = resolve;
+      request.onerror = () => reject(request.error);
+    });
+    const requestRange = (start, end) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("GET", targetUrl);
+      xhr.responseType = "blob";
+      xhr.setRequestHeader("Range", `bytes=${start}-${end}`);
+      xhr.onload = () => xhr.status === 206 || (xhr.status === 200 && start === 0) ? resolve(xhr.response) : reject(new Error(`Range request failed: ${xhr.status}`));
+      xhr.onerror = () => reject(new Error("Download connection failed"));
+      xhr.onabort = () => reject(new Error("Download paused"));
+      activeDownloadXhr = xhr;
+      if (resumeButton) { resumeButton.hidden = false; resumeButton.textContent = "⏸ إيقاف مؤقت"; }
+      xhr.onprogress = (event) => {
+        if (!event.lengthComputable || !totalBytes) return;
+        const percent = Math.min(100, Math.round(((start + event.loaded) / totalBytes) * 100));
+        updateStatus(`جاري التحميل: ${percent}% — محفوظ ويمكن استكماله`, percent);
+      };
+      xhr.onloadend = () => { if (activeDownloadXhr === xhr) activeDownloadXhr = null; };
+      xhr.send();
+    });
+
+    const head = await fetch(targetUrl, { method: "HEAD" });
+    const total = Number(head.headers.get("Content-Length"));
+    totalBytes = total;
+    if (!head.ok || !total || head.headers.get("Accept-Ranges") !== "bytes") throw new Error("Resumable download is unavailable");
+    const chunkSize = 4 * 1024 * 1024;
+    const chunkCount = Math.ceil(total / chunkSize);
+    let downloaded = 0;
+    const chunks = [];
+    for (let index = 0; index < chunkCount; index++) {
+      const chunkKey = `${key}|${index}`;
+      let blob = await getSaved(chunkKey);
+      const start = index * chunkSize;
+      const expected = Math.min(chunkSize, total - start);
+      if (!blob || blob.size !== expected) {
+        if (blob) await remove(chunkKey);
+        blob = await requestRange(start, start + expected - 1);
+        if (blob.size !== expected) throw new Error("Incomplete download chunk");
+        await save(chunkKey, blob);
+      }
+      chunks.push(blob);
+      downloaded += blob.size;
+      updateStatus(`جاري التحميل: ${Math.round((downloaded / total) * 100)}% — محفوظ ويمكن استكماله`, Math.round((downloaded / total) * 100));
+    }
+    triggerBlobDownload(new Blob(chunks), finalFilename);
+    await Promise.all(Array.from({ length: chunkCount }, (_, index) => remove(`${key}|${index}`)));
+    db.close();
+    if (resumeButton) resumeButton.remove();
+    updateStatus("اكتمل التحميل.", 100);
+  };
 
   const runDownload = (targetUrl, isBackup = false) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -233,8 +309,33 @@ export function downloadWithProgress({
     xhr.send();
   });
 
-  return runDownload(targetPrimary)
+  if (button) {
+    resumeButton = document.createElement("button");
+    resumeButton.type = "button";
+    resumeButton.className = "btn btn--outline btn--sm";
+    resumeButton.textContent = "⏸ إيقاف مؤقت";
+    resumeButton.hidden = true;
+    button.insertAdjacentElement("afterend", resumeButton);
+    resumeButton.addEventListener("click", () => {
+      if (activeDownloadXhr) {
+        resumeButton.textContent = "جارٍ الإيقاف…";
+        activeDownloadXhr.abort();
+      } else {
+        resumeButton.remove();
+        button.click();
+      }
+    });
+  }
+
+  if (button) button.disabled = true;
+  return downloadResumable(targetPrimary)
     .catch((error) => {
+      if (error?.message === "Download paused") {
+        if (resumeButton) resumeButton.textContent = "▶ استكمال التحميل";
+        updateStatus("توقف التحميل مؤقتًا. اضغط تنزيل مرة أخرى للاستكمال من آخر جزء محفوظ.");
+        return;
+      }
+      if (resumeButton) resumeButton.remove();
       if (targetBackup && targetBackup !== targetPrimary) {
         console.warn("[Download Failover] فشل التحميل من الرابط الأساسي؛ الانتقال التلقائي للرابط الاحتياطي:", targetBackup);
         return runDownload(targetBackup, true);
@@ -256,5 +357,6 @@ export function downloadWithProgress({
     })
     .finally(() => {
       if (button) button.disabled = false;
+      if (resumeButton && !resumeButton.isConnected) resumeButton = null;
     });
 }

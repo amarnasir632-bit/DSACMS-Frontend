@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "check": "node --check assets/js/main.js && node --check _worker.js && node --check functions/api/sitemap.js && node --check functions/sitemap.xml.js",
-    "deploy:pages": "npx wrangler pages deploy . --project-name=dsacms-frontend",
+    "deploy": "npx wrangler deploy",
     "deploy:worker": "npx wrangler deploy"
   }
 }
+

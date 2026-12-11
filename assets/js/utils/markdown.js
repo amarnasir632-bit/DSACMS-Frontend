@@ -1,4 +1,4 @@
-import { escapeHtml } from "../core/ui-states.js";
+import { escapeHtml } from "../core/ui-states.js?v=20261210-mushaf-playlist";
 
 function inlineMarkdown(text) {
   return escapeHtml(text)

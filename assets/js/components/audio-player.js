@@ -4,8 +4,8 @@
  * between primary Cloudflare R2 and secondary Internet Archive backup.
  */
 
-import { formatDuration, showToast, escapeHtml } from "../core/ui-states.js";
-import { resolveMediaUrl } from "../core/api.js";
+import { formatDuration, showToast, escapeHtml } from "../core/ui-states.js?v=20261210-mushaf-playlist";
+import { resolveMediaUrl } from "../core/api.js?v=20261210-mushaf-playlist";
 
 const ICONS = {
   play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,

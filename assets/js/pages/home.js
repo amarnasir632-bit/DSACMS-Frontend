@@ -3,9 +3,9 @@
  * Manages stats with skeleton loaders, latest audio cards, categories, and lectures.
  */
 
-import { renderViewState, filterPublicMaterials, escapeHtml, formatDuration, formatDate } from "../core/ui-states.js";
-import { apiRequest, resolveMediaUrl, resolveDownloadUrl, downloadWithProgress } from "../core/api.js";
-import { renderMiniPlayer } from "../components/audio-player.js";
+import { renderViewState, filterPublicMaterials, escapeHtml, formatDuration, formatDate } from "../core/ui-states.js?v=20261210-mushaf-playlist";
+import { apiRequest, resolveMediaUrl, resolveDownloadUrl, downloadWithProgress } from "../core/api.js?v=20261210-mushaf-playlist";
+import { renderMiniPlayer } from "../components/audio-player.js?v=20261210-mushaf-playlist";
 
 const ICONS = {
   author: `<svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
@@ -32,6 +32,7 @@ async function fetchPublicListWithRetry(endpoint) {
 }
 
 export async function initHomePage(storeData = {}) {
+  initHeroSearch(storeData.contents || []);
   // 1) Initialize Statistics with Skeletons
   initHeroStats(storeData);
 
@@ -43,6 +44,33 @@ export async function initHomePage(storeData = {}) {
 
   // 4) Load Upcoming Lectures
   loadHomeLectures();
+}
+
+function initHeroSearch(contents = []) {
+  const input = document.getElementById("hero-q");
+  const form = document.getElementById("hero-search-form");
+  const list = document.getElementById("hero-search-suggestions");
+  if (!input || !form || !list) return;
+  const normalize = (value) => String(value || "").normalize("NFD")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[أإآٱ]/g, "ا").toLocaleLowerCase("ar").trim();
+  const publicItems = filterPublicMaterials(contents);
+  input.addEventListener("input", () => {
+    const query = normalize(input.value);
+    if (!query) { list.hidden = true; list.innerHTML = ""; input.setAttribute("aria-expanded", "false"); return; }
+    const matches = publicItems.filter((item) => normalize(item.title).startsWith(query)).slice(0, 8);
+    list.innerHTML = matches.length
+      ? matches.map((item) => `<a class="search-suggestion" role="option" href="pages/content-detail.html?id=${encodeURIComponent(item.id)}"><span>${escapeHtml(item.title || "مادة بدون عنوان")}</span><small>${escapeHtml(item.author || "الشيخ محمد أحمد الهادي")}</small></a>`).join("")
+      : `<p class="search-suggestions-empty">لا توجد عناوين تبدأ بهذه الحروف.</p>`;
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { list.hidden = true; input.setAttribute("aria-expanded", "false"); }
+    if (event.key === "ArrowDown" && !list.hidden) list.querySelector(".search-suggestion")?.focus();
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("#hero-search-form")) { list.hidden = true; input.setAttribute("aria-expanded", "false"); }
+  });
 }
 
 /**
