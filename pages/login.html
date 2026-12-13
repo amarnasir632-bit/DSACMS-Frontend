@@ -10,7 +10,7 @@
   <meta name="description" content="صفحة تسجيل الدخول إلى لوحة إدارة المحتوى في نظام DSACMS.">
   <meta name="robots" content="noindex, nofollow">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261210-mushaf-playlist">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-ice">
   <link rel="icon" type="image/png" href="../assets/images/logo.png">
 </head>
 
@@ -162,7 +162,20 @@
     </div>
   </footer>
 
-  <script type="module" src="../assets/js/main.js?v=20261213-security-invites" defer></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-ice" defer></script>
+
+  <div id="ice-overlay" class="ice-overlay" role="alertdialog" aria-modal="true" aria-labelledby="ice-title" aria-describedby="ice-text" hidden>
+    <div class="ice-snow" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="ice-card">
+      <div class="ice-flake" aria-hidden="true">❄</div>
+      <h2 id="ice-title" class="ice-carved">حسابك غير مفعّل</h2>
+      <p id="ice-text" class="ice-carved ice-carved--small">تواصل مع الإدارة لإذابة الثلج</p>
+      <div class="ice-actions">
+        <a class="btn ice-btn" href="mailto:support@mohamedalahadi.com">مراسلة الإدارة</a>
+        <button type="button" class="btn ice-btn ice-btn--ghost" id="ice-close">حاول مرة أخرى</button>
+      </div>
+    </div>
+  </div>
 </body>
 
 </html>

@@ -4706,3 +4706,47 @@ html[data-theme="dark"] .fu-04 {
 .markdown-preview { margin-top: .75rem; padding: 1rem; border: 1px solid var(--color-border, #d8dee7); border-radius: 10px; background: var(--surface, #fff); }
 .ai-suggested-titles { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .ai-suggested-titles[hidden], .markdown-preview[hidden] { display: none; }
+
+/* ===== صفحة الحساب المجمّد ===== */
+body.ice-locked { overflow: hidden; }
+.ice-overlay { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 1.25rem;
+  background:
+    radial-gradient(ellipse 60% 45% at 15% 10%, rgba(255,255,255,.95), transparent 60%),
+    radial-gradient(ellipse 55% 40% at 85% 90%, rgba(186,230,253,.9), transparent 60%),
+    radial-gradient(ellipse 40% 30% at 80% 15%, rgba(224,242,254,.85), transparent 65%),
+    linear-gradient(160deg, #e0f2fe 0%, #bae6fd 38%, #7dd3fc 72%, #38bdf8 100%);
+  backdrop-filter: blur(6px) saturate(1.2); animation: ice-in .45s ease both; }
+.ice-overlay[hidden] { display: none; }
+@keyframes ice-in { from { opacity: 0; } to { opacity: 1; } }
+.ice-card { position: relative; max-width: 30rem; width: 100%; text-align: center; padding: 2.75rem 2rem 2.25rem;
+  border-radius: 1.5rem; border: 1px solid rgba(255,255,255,.85);
+  background:
+    radial-gradient(ellipse 70% 50% at 20% 0%, rgba(255,255,255,.9), transparent 60%),
+    linear-gradient(155deg, rgba(255,255,255,.72), rgba(186,230,253,.55) 55%, rgba(125,211,252,.5));
+  box-shadow: 0 24px 60px rgba(2,64,110,.35), inset 0 1px 0 rgba(255,255,255,.95), inset 0 -18px 34px rgba(56,150,210,.28);
+  backdrop-filter: blur(10px); }
+.ice-card::before, .ice-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background:
+    linear-gradient(115deg, transparent 46%, rgba(255,255,255,.55) 47%, transparent 48%),
+    linear-gradient(35deg, transparent 62%, rgba(255,255,255,.45) 63%, transparent 64%),
+    linear-gradient(160deg, transparent 78%, rgba(255,255,255,.4) 79%, transparent 80%); }
+.ice-flake { font-size: 3.2rem; line-height: 1; color: #f0f9ff; text-shadow: 0 2px 10px rgba(2,105,175,.55), 0 0 26px rgba(255,255,255,.9);
+  animation: ice-spin 14s linear infinite; }
+@keyframes ice-spin { to { transform: rotate(360deg); } }
+.ice-carved { margin: 1rem 0 .35rem; font-size: clamp(1.9rem, 6vw, 2.7rem); font-weight: 800; color: #075985;
+  text-shadow: 0 1px 0 rgba(255,255,255,.95), 0 -1px 2px rgba(3,70,120,.55), 0 3px 8px rgba(3,90,150,.28); }
+.ice-carved--small { font-size: clamp(1.15rem, 4vw, 1.5rem); font-weight: 700; margin-bottom: 1.75rem; }
+.ice-actions { display: flex; gap: .75rem; justify-content: center; flex-wrap: wrap; position: relative; z-index: 1; }
+.ice-btn { background: linear-gradient(160deg, #0284c7, #0369a1); color: #fff; border: 1px solid rgba(255,255,255,.7);
+  box-shadow: 0 8px 20px rgba(3,80,135,.35), inset 0 1px 0 rgba(255,255,255,.5); }
+.ice-btn--ghost { background: rgba(255,255,255,.55); color: #075985; }
+.ice-snow span { position: absolute; top: -4vh; width: 7px; height: 7px; border-radius: 50%;
+  background: rgba(255,255,255,.95); box-shadow: 0 0 8px rgba(255,255,255,.9); animation: ice-fall linear infinite; }
+.ice-snow span:nth-child(1){left:6%;animation-duration:9s}.ice-snow span:nth-child(2){left:14%;animation-duration:12s;animation-delay:-4s}
+.ice-snow span:nth-child(3){left:24%;animation-duration:8s;animation-delay:-2s}.ice-snow span:nth-child(4){left:36%;animation-duration:13s;animation-delay:-7s}
+.ice-snow span:nth-child(5){left:47%;animation-duration:10s;animation-delay:-1s}.ice-snow span:nth-child(6){left:58%;animation-duration:12s;animation-delay:-6s}
+.ice-snow span:nth-child(7){left:66%;animation-duration:9s;animation-delay:-3s}.ice-snow span:nth-child(8){left:74%;animation-duration:14s;animation-delay:-9s}
+.ice-snow span:nth-child(9){left:82%;animation-duration:10s;animation-delay:-5s}.ice-snow span:nth-child(10){left:89%;animation-duration:12s;animation-delay:-8s}
+.ice-snow span:nth-child(11){left:94%;animation-duration:8.5s;animation-delay:-2.5s}.ice-snow span:nth-child(12){left:52%;animation-duration:15s;animation-delay:-11s}
+@keyframes ice-fall { to { transform: translateY(112vh) translateX(-3vw); } }
+@media (prefers-reduced-motion: reduce) { .ice-snow span, .ice-flake, .ice-overlay { animation: none; } }

@@ -1606,7 +1606,10 @@ async function handleApiRoute(request, env, url, context) {
         : { ok: false, needsUpgrade: false };
 
       if (localUser && verification.ok && localUser.status === "pending") {
-        return jsonResponse({ error: "حسابك بانتظار موافقة مدير الموقع. ستتمكن من تسجيل الدخول بعد اعتماد الطلب وتحديد دورك." }, 403, origin);
+        return jsonResponse({ error: "حسابك بانتظار موافقة مدير الموقع. ستتمكن من تسجيل الدخول بعد اعتماد الطلب وتحديد دورك.", code: "account_pending" }, 403, origin);
+      }
+      if (localUser && verification.ok && localUser.status !== "active" && localUser.status !== "pending") {
+        return jsonResponse({ error: "حسابك غير مفعّل. تواصل مع الإدارة لإذابة الثلج.", code: "account_disabled" }, 403, origin);
       }
       if (localUser && verification.ok && localUser.status === "active") {
         await db.prepare(`DELETE FROM login_attempts WHERE key_hash IN (${placeholders})`)

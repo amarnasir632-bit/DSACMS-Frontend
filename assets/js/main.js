@@ -702,9 +702,11 @@ async function fetchApi(path, options) {
   }
   if (!response.ok) {
     let detail = "";
+    let errorCode = "";
     try {
       const payload = await response.json();
       detail = payload.error ? `: ${payload.error}` : "";
+      errorCode = payload.code || "";
     } catch (_) {
       try {
         const text = await response.text();
@@ -716,6 +718,7 @@ async function fetchApi(path, options) {
     const error = new Error(`API request failed: ${response.status}${detail}`);
     error.status = response.status;
     error.detail = detail.replace(/^:\s*/, "");
+    error.code = errorCode;
     error.path = path;
     console.error("DSACMS API request failed", {
       path,
@@ -2566,6 +2569,13 @@ function initLogin() {
   }
   renderLockState();
 
+  const iceOverlay = document.querySelector("#ice-overlay");
+  iceOverlay?.querySelector("#ice-close")?.addEventListener("click", () => {
+    iceOverlay.hidden = true;
+    document.body.classList.remove("ice-locked");
+    userInput?.focus();
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const username = userInput.value.trim();
@@ -2589,6 +2599,7 @@ function initLogin() {
     const submit = $("#login-submit");
     if (submit) submit.disabled = true;
     let user = null;
+    let loginError = null;
     try {
       const result = await fetchApi("/auth/login", {
         method: "POST",
@@ -2597,12 +2608,23 @@ function initLogin() {
       });
       user = { ...result.user, token: result.token };
     } catch (error) {
+      loginError = error;
       console.error("Login request failed", error);
     }
     if (!user) {
+      if (loginError?.code === "account_disabled") {
+        const ice = document.querySelector("#ice-overlay");
+        if (ice) {
+          ice.hidden = false;
+          document.body.classList.add("ice-locked");
+          ice.querySelector("#ice-close")?.focus();
+        }
+      }
       if (attemptsHint) {
         attemptsHint.hidden = false;
-        attemptsHint.textContent = "بيانات الدخول غير صحيحة. تحقق من اسم المستخدم أو كلمة المرور وحاول مرة أخرى.";
+        attemptsHint.textContent = loginError?.code === "account_pending"
+          ? loginError.detail
+          : "بيانات الدخول غير صحيحة. تحقق من اسم المستخدم أو كلمة المرور وحاول مرة أخرى.";
       }
       logAudit("LOGIN_FAILED", username, "DENIED");
       if (submit) submit.disabled = false;
