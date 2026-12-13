@@ -180,7 +180,7 @@ function slugify(text) {
   return slug + "-" + Date.now().toString(36).slice(-4);
 }
 
-const SITE_ORIGIN = "https://www.mohamedalahadi.com";
+const SITE_ORIGIN = "https://mohamedalahadi.com";
 
 function setMetaContent(selector, attribute, value) {
   let element = $(selector);
@@ -3164,7 +3164,7 @@ async function initLecturesPage() {
         context.fillText("لا توجد محاضرات معلنة لهذا الأسبوع", width / 2, headerHeight + 120);
       }
 
-      const pageUrl = "https://www.mohamedalahadi.com/pages/lectures.html";
+      const pageUrl = "https://mohamedalahadi.com/pages/lectures.html";
       const qr = new Image();
       qr.crossOrigin = "anonymous";
       qr.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&format=png&data=${encodeURIComponent(pageUrl)}`;

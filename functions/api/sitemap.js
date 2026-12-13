@@ -1,4 +1,4 @@
-const DEFAULT_SITE_ORIGIN = "https://www.mohamedalahadi.com";
+const DEFAULT_SITE_ORIGIN = "https://mohamedalahadi.com";
 
 const escapeXml = (value) => String(value)
   .replace(/&/g, "&amp;")

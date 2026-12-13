@@ -10,23 +10,23 @@
 الجامعة الإسلامية بالمدينة المنورة، وأكمل تمهيدي الماجستير في الشريعة الإسلامية بجامعة إفريقيا العالمية.
 يدرّس التفسير وأصول التفسير وأصول الفقه بمركز ابن عثيمين للدراسات الشرعية بالكدرو
 ومعهد الإمام البخاري للحديث وعلومه بالصحافة.
-السيرة الكاملة: https://www.mohamedalahadi.com/pages/about.html
+السيرة الكاملة: https://mohamedalahadi.com/pages/about.html
 
 ## أقسام الموقع
 
-- [الرئيسية](https://www.mohamedalahadi.com/): أحدث المواد الصوتية وتصنيفات المحتوى وأقرب المحاضرات.
-- [البحث في المكتبة](https://www.mohamedalahadi.com/pages/search.html): بحث بالعنوان والتصنيف والكلمات المفتاحية في الدروس الصوتية والمقالات والكتب، مثل: https://www.mohamedalahadi.com/pages/search.html?q=أصول+الفقه
-- [جدول المحاضرات](https://www.mohamedalahadi.com/pages/lectures.html): مواعيد محاضرات الشيخ بحسب الأسبوع أو الشهر، مع وقت الصلاة والمسجد.
-- [الأسئلة والفتاوى](https://www.mohamedalahadi.com/pages/questions.html): إرسال سؤال شرعي وتصفح الإجابات المنشورة.
-- [المصحف الشريف](https://www.mohamedalahadi.com/pages/mushaf.html): قراءة صفحات مصحف المدينة بالرسم العثماني والاستماع إلى تلاوة سورة البقرة كاملة.
-- [تطبيق خُطبة](https://www.mohamedalahadi.com/khutba): صفحة تعريفية بتطبيق خُطبة لخطب ودروس الشيخ الصوتية، وهو قيد التطوير والاختبار.
+- [الرئيسية](https://mohamedalahadi.com/): أحدث المواد الصوتية وتصنيفات المحتوى وأقرب المحاضرات.
+- [البحث في المكتبة](https://mohamedalahadi.com/pages/search.html): بحث بالعنوان والتصنيف والكلمات المفتاحية في الدروس الصوتية والمقالات والكتب، مثل: https://mohamedalahadi.com/pages/search.html?q=أصول+الفقه
+- [جدول المحاضرات](https://mohamedalahadi.com/pages/lectures.html): مواعيد محاضرات الشيخ بحسب الأسبوع أو الشهر، مع وقت الصلاة والمسجد.
+- [الأسئلة والفتاوى](https://mohamedalahadi.com/pages/questions.html): إرسال سؤال شرعي وتصفح الإجابات المنشورة.
+- [المصحف الشريف](https://mohamedalahadi.com/pages/mushaf.html): قراءة صفحات مصحف المدينة بالرسم العثماني والاستماع إلى تلاوة سورة البقرة كاملة.
+- [تطبيق خُطبة](https://mohamedalahadi.com/khutba): صفحة تعريفية بتطبيق خُطبة لخطب ودروس الشيخ الصوتية، وهو قيد التطوير والاختبار.
 
 ## المحتوى
 
 مواد المكتبة دروس صوتية ومقالات وكتب PDF في التفسير وأصول التفسير وأصول الفقه وموضوعات شرعية أخرى،
 ولكل مادة منشورة صفحة خاصة بها على صيغة:
-https://www.mohamedalahadi.com/pages/content-detail.html?id=رقم-المادة
-قائمة المواد المنشورة كاملة في خريطة الموقع: https://www.mohamedalahadi.com/sitemap.xml
+https://mohamedalahadi.com/pages/content-detail.html?id=رقم-المادة
+قائمة المواد المنشورة كاملة في خريطة الموقع: https://mohamedalahadi.com/sitemap.xml
 
 ## التواصل
 

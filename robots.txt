@@ -43,4 +43,4 @@ Allow: /
 User-agent: Google-Extended
 Allow: /
 
-Sitemap: https://www.mohamedalahadi.com/sitemap.xml
+Sitemap: https://mohamedalahadi.com/sitemap.xml

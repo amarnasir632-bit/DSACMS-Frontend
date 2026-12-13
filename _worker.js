@@ -66,7 +66,7 @@ function withSecurityHeaders(response) {
 
 const ALLOWED_CORS_ORIGINS = new Set([
   "https://mohamedalahadi.com",
-  "https://www.mohamedalahadi.com",
+  "https://mohamedalahadi.com",
   "https://media.mohamedalahadi.com",
 ]);
 
@@ -78,7 +78,7 @@ function allowedCorsOrigin(origin, requestUrl) {
     if (requestUrl && parsed.origin === requestUrl.origin) return parsed.origin;
     if (["localhost", "127.0.0.1"].includes(parsed.hostname)) return parsed.origin;
   } catch (_) {}
-  return "https://www.mohamedalahadi.com";
+  return "https://mohamedalahadi.com";
 }
 
 function corsHeaders(origin = "*") {
@@ -177,7 +177,7 @@ async function addContentShareMetadata(response, request, assetPath, env) {
 
     const title = `${material.title || material.name || "درس علمي"} | الشيخ محمد أحمد الهادي الكرار`;
     const description = previewDescription(material);
-    const canonicalUrl = `https://www.mohamedalahadi.com/pages/content-detail.html?id=${encodeURIComponent(id)}`;
+    const canonicalUrl = `https://mohamedalahadi.com/pages/content-detail.html?id=${encodeURIComponent(id)}`;
     let html = await response.text();
     html = html.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttribute(title)}</title>`);
     html = replaceMetaContent(html, "name", "description", description);
@@ -204,14 +204,14 @@ async function addContentShareMetadata(response, request, assetPath, env) {
           "url": canonicalUrl,
           "inLanguage": "ar",
           ...(material.published_at ? { "datePublished": String(material.published_at).slice(0, 10) } : {}),
-          "author": { "@type": "Person", "@id": "https://www.mohamedalahadi.com/pages/about.html#person", "name": material.author || "الشيخ محمد أحمد الهادي الكرار" },
-          "isPartOf": { "@type": "WebSite", "name": "المكتبة العلمية والصوتية للشيخ محمد أحمد الهادي الكرار", "url": "https://www.mohamedalahadi.com/" },
+          "author": { "@type": "Person", "@id": "https://mohamedalahadi.com/pages/about.html#person", "name": material.author || "الشيخ محمد أحمد الهادي الكرار" },
+          "isPartOf": { "@type": "WebSite", "name": "المكتبة العلمية والصوتية للشيخ محمد أحمد الهادي الكرار", "url": "https://mohamedalahadi.com/" },
         },
         {
           "@type": "BreadcrumbList",
           "itemListElement": [
-            { "@type": "ListItem", "position": 1, "name": "الرئيسية", "item": "https://www.mohamedalahadi.com/" },
-            { "@type": "ListItem", "position": 2, "name": "المحتوى", "item": "https://www.mohamedalahadi.com/pages/search.html" },
+            { "@type": "ListItem", "position": 1, "name": "الرئيسية", "item": "https://mohamedalahadi.com/" },
+            { "@type": "ListItem", "position": 2, "name": "المحتوى", "item": "https://mohamedalahadi.com/pages/search.html" },
             { "@type": "ListItem", "position": 3, "name": material.title || "درس علمي", "item": canonicalUrl },
           ],
         },
@@ -328,7 +328,7 @@ function isPrivateHostname(hostname) {
 }
 
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
-  "mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com",
+  "mohamedalahadi.com", "mohamedalahadi.com", "media.mohamedalahadi.com",
   "archive.org", "drive.google.com", "drive.usercontent.google.com",
 ]);
 
@@ -676,7 +676,7 @@ async function sendQuestionPush(db, env, question, userId = null, isTest = false
 
 function getRealExt(urlStr, fallback = ".mp3") {
   try {
-    const p = new URL(urlStr, "https://www.mohamedalahadi.com").pathname;
+    const p = new URL(urlStr, "https://mohamedalahadi.com").pathname;
     const m = p.match(/\.(mp3|m4a|wav|ogg|aac|flac|pdf|docx?|zip)$/i);
     if (m) return "." + m[1].toLowerCase();
   } catch (_) {}
@@ -804,7 +804,7 @@ async function handleDownloadProxy(request, env, url) {
 
   // Own media files are served from R2 only when the key is public/accessible.
   const mediaIndex = parsedTarget.pathname.indexOf("/api/media/");
-  const isOwnHost = ["mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com"].includes(parsedTarget.hostname) ||
+  const isOwnHost = ["mohamedalahadi.com", "mohamedalahadi.com", "media.mohamedalahadi.com"].includes(parsedTarget.hostname) ||
     parsedTarget.origin === url.origin;
   if (mediaIndex >= 0 && isOwnHost) {
     if (!r2) return jsonResponse({ error: "الملف غير موجود" }, 404, origin);
@@ -1009,7 +1009,7 @@ async function handleApiRoute(request, env, url, context) {
   }
 
   if (path === "/sitemap" && method === "GET") {
-    const SITE = "https://www.mohamedalahadi.com";
+    const SITE = "https://mohamedalahadi.com";
     const escapeXml = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const entry = (loc, lastmod) => `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmod ? `\n    <lastmod>${escapeXml(lastmod)}</lastmod>` : ""}\n  </url>`;
     const urls = [
