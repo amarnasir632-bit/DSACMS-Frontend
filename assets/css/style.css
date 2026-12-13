@@ -4750,3 +4750,15 @@ body.ice-locked { overflow: hidden; }
 .ice-snow span:nth-child(11){left:94%;animation-duration:8.5s;animation-delay:-2.5s}.ice-snow span:nth-child(12){left:52%;animation-duration:15s;animation-delay:-11s}
 @keyframes ice-fall { to { transform: translateY(112vh) translateX(-3vw); } }
 @media (prefers-reduced-motion: reduce) { .ice-snow span, .ice-flake, .ice-overlay { animation: none; } }
+
+/* إصلاح ترويسة صفحة إصدارات التطبيق على الجوال */
+.app-release-admin-head .brand { min-width: 0; flex: 1 1 auto; }
+.app-release-admin-head .brand span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#app-release-logout { flex: 0 0 auto; white-space: nowrap; position: relative; z-index: 2; }
+@media (max-width: 640px) {
+  .app-release-admin-head { gap: .5rem; padding-block: .5rem; }
+  .app-release-admin-head .brand img { width: 40px; height: 40px; }
+  .app-release-admin-head .brand span { font-size: .95rem; }
+  .app-release-admin-head .brand small { display: none; }
+  #app-release-logout { padding: .45rem .7rem; font-size: .85rem; }
+}

@@ -1842,7 +1842,7 @@ async function handleApiRoute(request, env, url, context) {
       await writeAuditLog(db, request, "CREATE_INVITE", intendedUsername || "open");
       return jsonResponse({
         id: result.meta.last_row_id,
-        inviteUrl: `${url.origin}/invite?token=${encodeURIComponent(token)}`,
+        inviteUrl: `https://mohamedalahadi.com/invite?token=${encodeURIComponent(token)}`,
         intendedUsername,
         expiresAt,
       }, 201, origin);
