@@ -895,6 +895,63 @@ function sessionHasPermission(session, permission) {
   return sessionPermissions(session).includes(permission);
 }
 
+/* تنبيه تحديث شكل الإدارة: يظهر مرة واحدة لكل حساب إداري/تشغيلي، لا للزائر ولا للمشاهد */
+const ADMIN_NOTICE_VERSION = "admin-ux-2026-12-13";
+function adminNoticeStorageKey(session) {
+  return `dsacms:admin-notice:${ADMIN_NOTICE_VERSION}:${session?.id || session?.username || "account"}`;
+}
+function isAdminNoticeEligible(session) {
+  if (!session?.token) return false;
+  if (normalizeRole(session.role) === "viewer") return false;
+  return sessionPermissions(session).length > 0;
+}
+async function markAdminNoticeSeen(session) {
+  try { localStorage.setItem(adminNoticeStorageKey(session), "1"); } catch (_) {}
+  const current = getSession();
+  if (current) store.write(STORE.session, { ...current, adminNoticeSeen: ADMIN_NOTICE_VERSION });
+  try {
+    await fetchApi("/auth/admin-notice-seen", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: ADMIN_NOTICE_VERSION }),
+    });
+  } catch (_) { /* الحفظ المحلي يمنع التكرار على هذا الجهاز إن تعذر الخادم */ }
+}
+function maybeShowAdminNotice(session) {
+  if (!isAdminNoticeEligible(session)) return;
+  if (session.adminNoticeSeen === ADMIN_NOTICE_VERSION) return;
+  try {
+    if (localStorage.getItem(adminNoticeStorageKey(session))) return;
+  } catch (_) {}
+  if (document.querySelector(".admin-notice")) return;
+  const box = document.createElement("section");
+  box.className = "admin-notice";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-labelledby", "admin-notice-title");
+  box.setAttribute("aria-describedby", "admin-notice-text");
+  box.innerHTML = `
+    <button type="button" class="admin-notice__close" aria-label="إغلاق التنبيه">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+    <h2 id="admin-notice-title">تم تحديث لوحة الإدارة</h2>
+    <p id="admin-notice-text">حسّنا مظهر لوحة الإدارة وطريقة استخدامها، ولا سيما من الهاتف، لتيسير الوصول إلى الأقسام والمهام اليومية. وإذا واجهتم ما يختلف عما اعتدتموه، فتفضلوا بمراجعة دليل الاستخدام.</p>
+    <div class="admin-notice__actions">
+      <button type="button" class="btn btn--primary" data-admin-notice-done>تم</button>
+      <button type="button" class="btn btn--outline" data-admin-notice-guide>عرض دليل الاستخدام</button>
+    </div>`;
+  document.body.appendChild(box);
+  requestAnimationFrame(() => box.classList.add("is-visible"));
+  const close = async (goGuide) => {
+    box.classList.remove("is-visible");
+    await markAdminNoticeSeen(session);
+    box.remove();
+    if (goGuide) window.location.href = "/pages/admin-guide.html";
+  };
+  box.querySelector("[data-admin-notice-done]").addEventListener("click", () => close(false));
+  box.querySelector(".admin-notice__close").addEventListener("click", () => close(false));
+  box.querySelector("[data-admin-notice-guide]").addEventListener("click", () => close(true));
+}
+
 function getSession() {
   return store.read(STORE.session, null);
 }
@@ -3479,7 +3536,7 @@ async function initDashboard() {
   try {
     const me = await fetchApi("/auth/me");
     session = { ...session, id: me.id, name: me.name, username: me.username, role: me.role,
-      roleLabel: me.roleLabel, permissions: me.permissions };
+      roleLabel: me.roleLabel, permissions: me.permissions, adminNoticeSeen: me.adminNoticeSeen || "" };
     store.write(STORE.session, session);
   } catch (_) { /* نبقي جلسة الدخول إن تعذر التحديث */ }
   if (isAppOnlySession(session)) {
@@ -3570,6 +3627,7 @@ async function initDashboard() {
   });
   document.body.classList.remove("dash-loading");
   document.body.classList.add("dash-ready");
+  maybeShowAdminNotice(session);
   $("#main")?.setAttribute("aria-busy", "false");
 
   /* ---- التنقل بين الألواح (Tabs) ---- */
@@ -5268,6 +5326,7 @@ async function initAppReleaseAdmin() {
     window.location.replace("/pages/login?reason=app-release");
     return;
   }
+  maybeShowAdminNotice(session);
 
   const form = $("#app-release-upload-form");
   const statusForm = $("#app-release-status-form");

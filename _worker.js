@@ -667,6 +667,7 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
   try { await db.prepare("ALTER TABLE questions ADD COLUMN answer_audio_url TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE users ADD COLUMN admin_notice_seen TEXT DEFAULT ''").run(); } catch (_) {}
 
   const userCount = await db.prepare("SELECT COUNT(*) as total FROM users").first();
   if (Number(userCount?.total || 0) === 0) {
@@ -1812,8 +1813,26 @@ async function handleApiRoute(request, env, url, context) {
     if (path === "/auth/me" && method === "GET") {
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      let adminNoticeSeen = "";
+      try {
+        const row = await db.prepare("SELECT admin_notice_seen FROM users WHERE id = ?").bind(actor.id).first();
+        adminNoticeSeen = String(row?.admin_notice_seen || "");
+      } catch (_) { /* العمود يُنشأ عند أول تسجيل مشاهدة */ }
       return jsonResponse({ id: actor.id, name: actor.name, email: actor.email, username: actor.username,
-        role: actor.role, roleLabel: actor.roleLabel, permissions: actor.permissions }, 200, origin);
+        role: actor.role, roleLabel: actor.roleLabel, permissions: actor.permissions, adminNoticeSeen }, 200, origin);
+    }
+
+    if (path === "/auth/admin-notice-seen" && method === "POST") {
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      const b = await request.json().catch(() => ({}));
+      const version = String(b.version || "").trim();
+      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(version)) {
+        return jsonResponse({ error: "نسخة التنبيه غير صالحة." }, 400, origin);
+      }
+      try { await db.prepare("ALTER TABLE users ADD COLUMN admin_notice_seen TEXT DEFAULT ''").run(); } catch (_) {}
+      await db.prepare("UPDATE users SET admin_notice_seen = ? WHERE id = ?").bind(version, actor.id).run();
+      return jsonResponse({ ok: true, adminNoticeSeen: version }, 200, origin);
     }
 
     if (path === "/auth/change-password" && method === "POST") {
