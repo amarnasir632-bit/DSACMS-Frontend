@@ -4766,3 +4766,5 @@ body.ice-locked { overflow: hidden; }
 /* ترويسة إصدارات التطبيق: الشعار غير متمركز مطلقاً حتى لا يغطي زر الخروج */
 .site-header .nav-wrap.app-release-admin-head { justify-content: space-between; }
 .site-header .app-release-admin-head .brand { position: static; transform: none; justify-content: flex-start; max-width: none; text-align: start; }
+/* زر الوضع الليلي في صفحة إصدارات التطبيق داخل التدفق، حتى لا يغطي زر الخروج عند الطرف الأيسر */
+.site-header .nav-wrap.app-release-admin-head .fu-04__theme { position: static !important; left: auto !important; top: auto !important; transform: none; flex: 0 0 auto; }
