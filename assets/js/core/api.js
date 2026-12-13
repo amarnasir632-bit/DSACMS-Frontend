@@ -130,7 +130,8 @@ export async function apiRequest(endpoint, options = {}) {
  */
 export function resolveMediaUrl(path) {
   if (!path) return "";
-  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:") || path.startsWith("blob:")) {
+  if (/^(?:javascript|data|blob|vbscript|file):/i.test(String(path).trim())) return "";
+  if (path.startsWith("http://") || path.startsWith("https://")) {
     return path;
   }
   const base = getApiBase().replace(/\/$/, "");

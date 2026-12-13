@@ -35,8 +35,16 @@ const BASE = (document.body && document.body.dataset.base) || "";
 
 function resolveMediaUrl(value) {
   const url = String(value || "").trim();
-  if (/^(?:https?:|data:|blob:)/i.test(url)) return url;
+  if (/^(?:javascript|data|blob|vbscript|file):/i.test(url)) return "";
+  if (/^https?:/i.test(url)) return url;
   return BASE + url;
+}
+
+function safeCategoryIcon(icon) {
+  const value = String(icon || "");
+  // Only internally generated SVG icons are rendered as markup; anything else is text.
+  if (/^<svg class="svg-icon/.test(value) && !/<script|\son\w+=/i.test(value)) return value;
+  return escapeHTML(value || "📚");
 }
 
 function resolveDownloadUrl(value, filename = "") {
@@ -576,23 +584,6 @@ const DEFAULT_CONTENTS = /*
     },
   */ [];
 
-/** المستخدمون التجريبيون – كلمات المرور مخزّنة بشكل مجزّأ (SEC-004)
-    ملاحظة: هذا تحويل بسيط لهدف العرض فقط؛ الإنتاج يتطلب تجزئة من جانب الخادم. */
-const hashDemo = (str) => {
-  let h = 5381;
-  const salted = "dsacms::" + str;
-  for (let i = 0; i < salted.length; i++) {
-    h = (h * 33) ^ salted.charCodeAt(i);
-  }
-  return "h" + (h >>> 0).toString(36);
-};
-
-const DEFAULT_USERS = [
-  { id: "u1", name: "مدير النظام", username: "admin", email: "admin@dsacms.local", passHash: hashDemo("Admin1234"), role: "admin", status: "active" },
-  { id: "u2", name: "مديرة المحتوى", username: "manager", email: "manager@dsacms.local", passHash: hashDemo("Manager1234"), role: "manager", status: "active" },
-  { id: "u3", name: "مدير الموقع", username: "amarnasir632@gmail.com", email: "amarnasir632@gmail.com", passHash: hashDemo("admin1234"), role: "admin", status: "active" },
-];
-
 /* ----------------------------------------------------------------------
    2) طبقة التخزين (Storage Layer) – بواجهة جاهزة للاستبدال بـ API لاحقاً
    ---------------------------------------------------------------------- */
@@ -797,19 +788,8 @@ async function loadRemoteUsers() {
 function loadUsers() {
   if (apiUsers.length) return apiUsers;
   const stored = store.read(STORE.users, null);
-  if (!Array.isArray(stored)) {
-    saveUsers(DEFAULT_USERS);
-    return DEFAULT_USERS.map((user) => ({ ...user }));
-  }
-
-  const merged = [...stored];
-  DEFAULT_USERS.forEach((defaultUser) => {
-    if (!merged.some((user) => user.id === defaultUser.id || user.username.toLowerCase() === defaultUser.username.toLowerCase())) {
-      merged.push({ ...defaultUser });
-    }
-  });
-  if (merged.length !== stored.length) saveUsers(merged);
-  return merged;
+  if (!Array.isArray(stored)) return [];
+  return stored.map((user) => ({ ...user, passHash: "" }));
 }
 function saveUsers(list) {
   apiUsers = Array.isArray(list) ? list : [];
@@ -872,8 +852,16 @@ function setSession(user) {
 function clearSession() {
   store.remove(STORE.session);
 }
-function performLogout() {
+async function performLogout() {
   const session = getSession();
+  if (session?.token) {
+    try {
+      await fetch(`${API_CONFIG.baseUrl}/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+    } catch (_) {}
+  }
   if (session) {
     logAudit("LOGOUT", session.username, "OK");
   }
@@ -909,21 +897,6 @@ function passwordChangeErrorMessage(error) {
   if (error?.status === 400) return error.detail || "كلمة المرور الجديدة لا تحقق الشروط المطلوبة.";
   if (error?.status >= 500) return "تعذر تحديث كلمة المرور على الخادم الآن. حاول بعد قليل.";
   return "تعذر تغيير كلمة المرور. تحقق من اتصالك وحاول مرة أخرى.";
-}
-
-/** التحقق من بيانات الدخول مقابل المستخدمين النشطين */
-function authenticate(username, password) {
-  const users = loadUsers();
-  const user = users.find(
-    (u) =>
-      [u.username, u.email].filter(Boolean).some(
-        (identifier) => identifier.toLowerCase() === String(username).trim().toLowerCase()
-      )
-  );
-  if (user && user.status === "active" && user.passHash === hashDemo(password)) {
-    return user;
-  }
-  return null;
 }
 
 /* ----------------------------------------------------------------------
@@ -1558,7 +1531,7 @@ function initHome() {
         const count = pub.filter((x) => x.category === c.id).length;
         return `
           <a class="card category-card" href="pages/search.html?category=${encodeURIComponent(c.id)}" aria-label="تصنيف ${escapeHTML(c.name)} — ${count} مادة">
-            <span class="cat-emoji" aria-hidden="true">${c.icon}</span>
+            <span class="cat-emoji" aria-hidden="true">${safeCategoryIcon(c.icon)}</span>
             <span>
               <h3>${escapeHTML(c.name)}</h3>
               <p>${count} مادة</p>
@@ -2194,7 +2167,7 @@ async function initDetail() {
       .map(
         (c) => `
             <div class="related-item">
-              <span class="rel-icon" aria-hidden="true">${cat && cat.icon ? cat.icon : ICONS.document}</span>
+              <span class="rel-icon" aria-hidden="true">${cat && cat.icon ? safeCategoryIcon(cat.icon) : ICONS.document}</span>
               <a href="content-detail.html?id=${encodeURIComponent(c.id)}">${escapeHTML(c.title)}</a>
             </div>`
       )
@@ -3720,6 +3693,10 @@ async function initDashboard() {
       if (sessionToken && !isR2) {
         request.setRequestHeader("Authorization", `Bearer ${sessionToken}`);
       }
+      const realSessionToken = store.read(STORE.session, null)?.token;
+      if (uploadToken && realSessionToken && !isR2) {
+        request.setRequestHeader("X-Session-Token", realSessionToken);
+      }
       if (!isR2) {
         if (contentType || file.type) {
           request.setRequestHeader("Content-Type", contentType || file.type);
@@ -4289,7 +4266,7 @@ async function initDashboard() {
         const count = all.filter((x) => x.category === c.id).length;
         return `
           <tr>
-            <td data-label="التصنيف">${c.icon} ${escapeHTML(c.name)}</td>
+            <td data-label="التصنيف">${safeCategoryIcon(c.icon)} ${escapeHTML(c.name)}</td>
             <td data-label="عدد المواد">${count}</td>
             <td class="row-actions" data-label="إجراءات">
               <button type="button" class="btn btn--outline btn--sm" data-cat-edit="${escapeHTML(c.id)}">تعديل الاسم</button>
@@ -4426,15 +4403,18 @@ async function initDashboard() {
             </td>
             <td data-label="الحالة">
               <span class="badge ${u.status === "active" ? "badge--active" : "badge--inactive"}">
-                ${u.status === "active" ? "نشط" : "معطّل"}
+                ${u.status === "active" ? "نشط" : u.status === "pending" ? "بانتظار الموافقة" : "معطّل"}
               </span>
             </td>
             <td class="row-actions" data-label="إجراءات">
+              ${u.status === "pending" ? `
+              <button type="button" class="btn btn--primary btn--sm" data-user-approve data-id="${escapeHTML(u.id)}">موافقة بالدور المحدد</button>
+              <button type="button" class="btn btn--danger-outline btn--sm" data-user-delete data-id="${escapeHTML(u.id)}">رفض الطلب</button>` : `
               <button type="button" class="btn btn--outline btn--sm" data-user-status data-id="${escapeHTML(u.id)}">
                 ${u.status === "active" ? "تعطيل" : "تفعيل"}
               </button>
               <button type="button" class="btn btn--outline btn--sm" data-user-reset data-id="${escapeHTML(u.id)}">استعادة كلمة السر</button>
-              <button type="button" class="btn btn--danger-outline btn--sm" data-user-delete data-id="${escapeHTML(u.id)}">حذف</button>
+              <button type="button" class="btn btn--danger-outline btn--sm" data-user-delete data-id="${escapeHTML(u.id)}">حذف</button>`}
             </td>
           </tr>`
       )
@@ -4475,11 +4455,44 @@ async function initDashboard() {
     });
 
     usersTbody.addEventListener("click", async (e) => {
+      const approve = e.target.closest("[data-user-approve]");
       const st = e.target.closest("[data-user-status]");
       const reset = e.target.closest("[data-user-reset]");
       const del = e.target.closest("[data-user-delete]");
       const users = loadUsers();
 
+      if (approve) {
+        const u = users.find((x) => x.id === approve.dataset.id);
+        if (!u) return;
+        const roleSelect = document.getElementById(`role-${u.id}`);
+        const role = roleSelect ? roleSelect.value : u.role;
+        if (!role || role === "viewer") {
+          showToast("اختر دور المستخدم من القائمة أولاً، ثم اضغط موافقة.", "error");
+          return;
+        }
+        const ok = await confirmAction(
+          "اعتماد طلب انضمام",
+          `تأكد أولاً أن الطلب من صاحبه فعلاً: «${u.name}» (${u.username}). سيتم تفعيل حسابه بالدور المحدد.`
+        );
+        if (!ok) return;
+        try {
+          const updated = await fetchApi(`/auth/users/${encodeURIComponent(u.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "active", role }),
+          });
+          u.status = updated.status;
+          u.role = updated.role;
+        } catch (error) {
+          showToast(error.detail || error.message || "تعذر اعتماد الطلب على الخادم.", "error");
+          return;
+        }
+        saveUsers(users);
+        logAudit("APPROVE_USER", u.username, "OK");
+        showToast(`تم اعتماد حساب ${u.name} وتفعيله.`);
+        renderUserTable();
+        renderStats();
+      }
       if (st) {
         const u = users.find((x) => x.id === st.dataset.id);
         if (!u) return;
@@ -4617,6 +4630,42 @@ async function initDashboard() {
       showToast("تم إنشاء المستخدم بنجاح.");
       renderUserTable();
       renderStats();
+    });
+  }
+
+  /* ---- روابط دعوة المسؤولين ---- */
+  const inviteCreateBtn = $("#invite-create");
+  if (inviteCreateBtn) {
+    inviteCreateBtn.addEventListener("click", async () => {
+      const username = $("#invite-username").value.trim();
+      inviteCreateBtn.disabled = true;
+      try {
+        const created = await fetchApi("/auth/invites", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username }),
+        });
+        $("#invite-link").value = created.inviteUrl;
+        $("#invite-link-wrap").hidden = false;
+        $("#invite-copy-wrap").hidden = false;
+        logAudit("CREATE_INVITE", username || "open", "OK");
+        showToast("تم إنشاء رابط الدعوة. صالح مرة واحدة لمدة 48 ساعة.");
+      } catch (error) {
+        showToast(error.detail || error.message || "تعذر إنشاء رابط الدعوة على الخادم.", "error");
+      } finally {
+        inviteCreateBtn.disabled = false;
+      }
+    });
+    $("#invite-copy").addEventListener("click", async () => {
+      const link = $("#invite-link").value;
+      if (!link) return;
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast("تم نسخ رابط الدعوة.");
+      } catch (_) {
+        $("#invite-link").select();
+        showToast("انسخ الرابط يدوياً من الحقل.");
+      }
     });
   }
 

@@ -295,7 +295,7 @@ async function renderCategoriesGrid(storeData) {
       const count = pub.filter((x) => String(x.category || x.category_id) === String(c.id)).length;
       return `
         <a class="card category-card" href="pages/search.html?category=${encodeURIComponent(c.id)}" aria-label="تصنيف ${escapeHtml(c.name)} — ${count} مادة">
-          <span class="cat-emoji" aria-hidden="true">${c.icon || "📚"}</span>
+          <span class="cat-emoji" aria-hidden="true">${/^<svg class="svg-icon/.test(String(c.icon || "")) && !/<script|\son\w+=/i.test(String(c.icon)) ? c.icon : escapeHtml(c.icon || "📚")}</span>
           <span>
             <h3>${escapeHtml(c.name)}</h3>
             <p>${count} مادة</p>

@@ -448,6 +448,23 @@
             <div class="dash-panel-head">
               <h2 id="panel-users-title">إدارة المستخدمين</h2>
             </div>
+            <div class="grid grid--content" style="margin-block-end:var(--space-4);">
+              <div class="form-group">
+                <label for="invite-username">دعوة مسؤول جديد — رقم هاتفه (اختياري، لقفل الدعوة عليه)</label>
+                <input type="tel" id="invite-username" class="field" maxlength="40" dir="ltr" placeholder="+249xxxxxxxxx">
+                <p class="hint">الرابط صالح مرة واحدة لمدة 48 ساعة. يختار المدعو كلمة مروره بنفسه، ويصلك طلبه هنا للموافقة وتحديد الدور.</p>
+              </div>
+              <div class="form-group" style="align-self:end;">
+                <button type="button" class="btn btn--primary" id="invite-create">إنشاء رابط دعوة</button>
+              </div>
+              <div class="form-group" id="invite-link-wrap" hidden>
+                <label for="invite-link">رابط الدعوة — انسخه وأرسله للمدعو</label>
+                <input type="text" id="invite-link" class="field" readonly dir="ltr">
+              </div>
+              <div class="form-group" id="invite-copy-wrap" style="align-self:end;" hidden>
+                <button type="button" class="btn btn--outline" id="invite-copy">نسخ الرابط</button>
+              </div>
+            </div>
             <form id="user-form" class="grid grid--content" style="margin-block-end:var(--space-4);">
               <div class="form-group">
                 <label for="new-user-name">الاسم</label>

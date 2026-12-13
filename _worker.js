@@ -10,6 +10,8 @@ const PAGE_ALIASES = {
   "/lectures": "/pages/lectures.html",
   "/questions": "/pages/questions.html",
   "/search": "/pages/search.html",
+  "/invite": "/pages/invite.html",
+  "/invite.html": "/pages/invite.html",
   "/login": "/pages/login.html",
   "/login.html": "/pages/login.html",
   "/pages/login": "/pages/login.html",
@@ -54,6 +56,7 @@ function withSecurityHeaders(response) {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "SAMEORIGIN");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -61,12 +64,30 @@ function withSecurityHeaders(response) {
   });
 }
 
+const ALLOWED_CORS_ORIGINS = new Set([
+  "https://mohamedalahadi.com",
+  "https://www.mohamedalahadi.com",
+  "https://media.mohamedalahadi.com",
+]);
+
+function allowedCorsOrigin(origin, requestUrl) {
+  if (!origin || origin === "*") return "*";
+  try {
+    const parsed = new URL(origin);
+    if (ALLOWED_CORS_ORIGINS.has(parsed.origin)) return parsed.origin;
+    if (requestUrl && parsed.origin === requestUrl.origin) return parsed.origin;
+    if (["localhost", "127.0.0.1"].includes(parsed.hostname)) return parsed.origin;
+  } catch (_) {}
+  return "https://www.mohamedalahadi.com";
+}
+
 function corsHeaders(origin = "*") {
   return {
     "Access-Control-Allow-Origin": origin || "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Upload-Token, Range, Accept, X-App-Filename, X-App-File-Size, X-App-Version, X-App-Status, X-Release-Notes",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Upload-Token, X-Session-Token, X-Migration-Secret, Range, Accept, X-App-Filename, X-App-File-Size, X-App-Version, X-App-Status, X-Release-Notes",
     "Access-Control-Expose-Headers": "Content-Length, Content-Type, Content-Disposition, Accept-Ranges, Content-Range",
+    "Vary": "Origin",
   };
 }
 
@@ -190,6 +211,198 @@ async function sha256Hex(text) {
     .join("");
 }
 
+function normalizeUsername(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+}
+
+function isValidUsername(username) {
+  return /^[+0-9a-z._-]{3,40}$/.test(username);
+}
+
+function passwordPolicyOk(password) {
+  return password.length >= 8 && /[A-Z\u0621-\u064a]/.test(password) && /[0-9]/.test(password);
+}
+
+const PBKDF2_ITERATIONS = 100000;
+
+function timingSafeEqual(a, b) {
+  const left = String(a || "");
+  const right = String(b || "");
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+async function pbkdf2Hash(password, saltBytes, iterations) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(password)), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations }, key, 256);
+  return new Uint8Array(bits);
+}
+
+async function hashPassword(password) {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const hash = await pbkdf2Hash(password, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${bytesToBase64Url(salt)}$${bytesToBase64Url(hash)}`;
+}
+
+function base64UrlToBytes(value) {
+  const base64 = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+async function verifyPassword(password, storedHash) {
+  const stored = String(storedHash || "");
+  if (stored.startsWith("pbkdf2-sha256$")) {
+    const [, iterationsRaw, saltRaw, hashRaw] = stored.split("$");
+    const iterations = Number(iterationsRaw);
+    if (!Number.isInteger(iterations) || iterations < 1000 || iterations > 1000000 || !saltRaw || !hashRaw) {
+      return { ok: false, needsUpgrade: false };
+    }
+    try {
+      const actual = bytesToBase64Url(await pbkdf2Hash(password, base64UrlToBytes(saltRaw), iterations));
+      return { ok: timingSafeEqual(actual, hashRaw), needsUpgrade: iterations < PBKDF2_ITERATIONS };
+    } catch (_) {
+      return { ok: false, needsUpgrade: false };
+    }
+  }
+  // Legacy unsalted SHA-256 hex; verified once, then upgraded on successful login.
+  if (/^[0-9a-f]{64}$/i.test(stored)) {
+    return { ok: timingSafeEqual(await sha256Hex(password), stored.toLowerCase()), needsUpgrade: true };
+  }
+  return { ok: false, needsUpgrade: false };
+}
+
+function sanitizeCategoryIcon(value) {
+  const icon = String(value || "").trim();
+  if (!icon || icon.length > 16 || /[<>&"'`]/.test(icon)) return "📚";
+  return icon;
+}
+
+function isPrivateHostname(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  if (host === "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return true;
+  const parts = host.split(".").map(Number);
+  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    const [a, b] = parts;
+    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return false;
+}
+
+const TRUSTED_DOWNLOAD_HOSTS = new Set([
+  "mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com",
+  "archive.org", "drive.google.com", "drive.usercontent.google.com",
+]);
+
+function isTrustedDownloadUrl(parsed) {
+  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (isPrivateHostname(host)) return false;
+  return TRUSTED_DOWNLOAD_HOSTS.has(host) || host.endsWith(".archive.org");
+}
+
+// Returns normalized URL string, "" for empty, or null when rejected.
+function validateMaterialUrl(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (/^(?:javascript|data|blob|vbscript|file):/i.test(raw)) return null;
+  if (raw.startsWith("/api/media/")) {
+    const key = decodeURIComponent(raw.slice("/api/media/".length).split("?")[0]);
+    return isPublicMediaKey(key) ? raw : null;
+  }
+  if (/^media\/(?:audio|books)\//.test(raw)) return raw;
+  let parsed;
+  try { parsed = new URL(raw); } catch (_) { return null; }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || isPrivateHostname(parsed.hostname)) return null;
+  return parsed.toString();
+}
+
+function isPublicMediaKey(key) {
+  const clean = String(key || "");
+  if (!clean || clean.includes("..") || clean.includes("\\") || clean.startsWith("/")) return false;
+  return /^media\/(?:audio|books)\/[A-Za-z0-9._/-]+$/.test(clean);
+}
+
+async function isAccessibleMediaKey(db, key) {
+  if (isPublicMediaKey(key)) return true;
+  if (!db) return false;
+  if (/^questions\/answers\/\d+\/[A-Za-z0-9._-]+$/.test(key)) {
+    const row = await db.prepare(
+      "SELECT id FROM questions WHERE LOWER(status) = 'answered' AND answer_audio_url LIKE ?"
+    ).bind(`%/api/media/${key}`).first().catch(() => null);
+    return Boolean(row);
+  }
+  if (/^apps\/khutba\/[A-Za-z0-9._+/-]+\.apk$/i.test(key)) {
+    const row = await db.prepare(
+      "SELECT id FROM app_releases WHERE id = 1 AND status = 'published' AND r2_key = ?"
+    ).bind(key).first().catch(() => null);
+    return Boolean(row);
+  }
+  return false;
+}
+
+const PUBLIC_MATERIAL_FIELDS = ["id", "title", "description", "author", "category_id", "category_name",
+  "content_type", "audio_url", "document_url", "archive_url", "duration", "body", "keywords",
+  "status", "published_at", "created_at"];
+
+function shapeMaterial(row, privileged) {
+  const shaped = {};
+  for (const field of PUBLIC_MATERIAL_FIELDS) shaped[field] = row[field] ?? null;
+  if (privileged) shaped.storage_key = row.storage_key ?? null;
+  shaped.id = String(row.id ?? "");
+  shaped.title = row.title || row.name || "";
+  shaped.body = parseJsonField(row.body, []);
+  shaped.keywords = parseJsonField(row.keywords, []);
+  return shaped;
+}
+
+function shapeLecture(row, privileged) {
+  const shaped = {
+    id: row.id, title: row.title, mosque: row.mosque,
+    lecture_date: row.lecture_date, lecture_time: row.lecture_time, status: row.status,
+  };
+  if (privileged) shaped.notes = row.notes ?? "";
+  return shaped;
+}
+
+async function ensureLoginAttemptsTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS login_attempts (
+    key_hash TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    window_start INTEGER NOT NULL,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`).run();
+}
+
+function randomInviteToken() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+
+async function ensureAdminInvitesTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS admin_invites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT UNIQUE NOT NULL,
+    intended_username TEXT DEFAULT '',
+    created_by INTEGER,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    used_by_user_id INTEGER,
+    revoked_at TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  )`).run();
+}
+
 async function ensureD1SchemaAndMigrate(db, env = {}) {
   if (!db) return { initialized: false, reason: "لم يتم العثور على ربط D1" };
 
@@ -284,6 +497,24 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
       expires_at TEXT NOT NULL,
       created_at TEXT DEFAULT (datetime('now'))
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS admin_invites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token_hash TEXT UNIQUE NOT NULL,
+      intended_username TEXT DEFAULT '',
+      created_by INTEGER,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      used_by_user_id INTEGER,
+      revoked_at TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS login_attempts (
+      key_hash TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      window_start INTEGER NOT NULL,
+      locked_until INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS sheikh_push_devices (
       registration_token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL,
@@ -310,7 +541,7 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
     if (!password) return { initialized: true, usersSeeded: false, adminSetupRequired: true };
     await db.prepare(
       "INSERT INTO users (name, email, username, password_hash, role, status, must_change_password) VALUES (?, ?, ?, ?, 'admin', 'active', 1)"
-    ).bind("مدير النظام", email, identifier, await sha256Hex(password)).run();
+    ).bind("مدير النظام", email, identifier, await hashPassword(password)).run();
   }
   return { initialized: true, usersSeeded: Number(userCount?.total || 0) === 0 };
 }
@@ -327,7 +558,7 @@ async function getD1SessionUser(db, request) {
   const token = authorization.replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
   return db.prepare(
-    `SELECT u.id, u.name, u.email, u.username, u.role, u.status
+    `SELECT u.id, u.name, u.email, u.username, u.role, u.status, u.must_change_password
      FROM auth_sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'`
   ).bind(await sha256Hex(token), new Date().toISOString()).first();
@@ -421,14 +652,112 @@ function getRealExt(urlStr, fallback = ".mp3") {
   return fallback;
 }
 
+
+const UPLOAD_TYPES = {
+  mp3: ["audio/mpeg", "audio/mp3"], wav: ["audio/wav", "audio/x-wav"],
+  ogg: ["audio/ogg", "application/ogg"], oga: ["audio/ogg", "application/ogg"],
+  opus: ["audio/opus", "audio/ogg"], m4a: ["audio/mp4", "audio/x-m4a", "audio/m4a"],
+  aac: ["audio/aac", "audio/x-aac"], flac: ["audio/flac", "audio/x-flac"],
+  wma: ["audio/x-ms-wma", "audio/wma"], pdf: ["application/pdf"],
+};
+const UPLOAD_MAX_BYTES = 500 * 1024 * 1024;
+
+function uploadSignatureOk(ext, bytes) {
+  const starts = (...vals) => vals.every((v, i) => bytes[i] === v);
+  const ascii = (offset, text) => [...text].every((c, i) => bytes[offset + i] === c.charCodeAt(0));
+  switch (ext) {
+    case "pdf": return ascii(0, "%PDF");
+    case "mp3": return ascii(0, "ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+    case "aac": return ascii(0, "ID3") || (bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0);
+    case "wav": return ascii(0, "RIFF") && ascii(8, "WAVE");
+    case "ogg": case "oga": case "opus": return ascii(0, "OggS");
+    case "flac": return ascii(0, "fLaC");
+    case "m4a": return ascii(4, "ftyp");
+    case "wma": return starts(0x30, 0x26, 0xb2, 0x75);
+    default: return false;
+  }
+}
+
+async function readUploadPrefix(body, needed = 16) {
+  const reader = body.getReader();
+  const chunks = [];
+  const prefix = [];
+  while (prefix.length < needed) {
+    const part = await reader.read();
+    if (part.done) break;
+    chunks.push(part.value);
+    for (const byte of part.value) {
+      if (prefix.length < needed) prefix.push(byte);
+    }
+  }
+  let index = 0;
+  const replay = new ReadableStream({
+    async pull(controller) {
+      if (index < chunks.length) { controller.enqueue(chunks[index++]); return; }
+      const part = await reader.read();
+      if (part.done) controller.close();
+      else controller.enqueue(part.value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return { prefix, stream: replay };
+}
+
+const DOWNLOAD_MAX_BYTES = 600 * 1024 * 1024;
+
+function boundedStream(body, maxBytes) {
+  if (!body) return body;
+  let seen = 0;
+  return body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > maxBytes) throw new Error("DOWNLOAD_TOO_LARGE");
+      controller.enqueue(chunk);
+    },
+  }));
+}
+
+async function fetchTrustedDownload(target, request) {
+  let current = target;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isTrustedDownloadUrl(current)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    let upstream;
+    try {
+      upstream = await fetch(current.toString(), {
+        method: request.method === "HEAD" ? "HEAD" : "GET",
+        headers: request.headers.get("Range") ? { Range: request.headers.get("Range") } : {},
+        redirect: "manual",
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+      const location = upstream.headers.get("Location");
+      if (!location || hop === 5) return null;
+      current = new URL(location, current);
+      continue;
+    }
+    return upstream;
+  }
+  return null;
+}
+
 async function handleDownloadProxy(request, env, url) {
-  const origin = request.headers.get("Origin") || "*";
+  const origin = allowedCorsOrigin(request.headers.get("Origin") || "", url);
   const targetUrl = url.searchParams.get("url") || "";
   const rawFilename = url.searchParams.get("filename") || "";
   const r2 = getR2Binding(env);
+  const db = getDbBinding(env);
 
   if (!targetUrl) {
     return jsonResponse({ error: "يرجى تحديد رابط الملف للتحميل" }, 400, origin);
+  }
+  let parsedTarget;
+  try { parsedTarget = new URL(targetUrl, url.origin); } catch (_) {
+    return jsonResponse({ error: "رابط التحميل غير صالح." }, 400, origin);
   }
 
   const ext = getRealExt(targetUrl, ".mp3");
@@ -439,58 +768,70 @@ async function handleDownloadProxy(request, env, url) {
     .trim();
   if (!cleanTitle) cleanTitle = "مادة-علمية";
   const finalFilename = `${cleanTitle}${ext}`;
-  const asciiFallback = `media${ext}`;
-  const contentDisposition = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(finalFilename)}`;
+  const contentDisposition = `attachment; filename="media${ext}"; filename*=UTF-8''${encodeURIComponent(finalFilename)}`;
   const rangeHeader = request.headers.get("Range");
 
-  if (r2) {
-    try {
-      const parsedTarget = new URL(targetUrl, url.origin);
-      const mediaPrefix = "/api/media/";
-      const mediaIndex = parsedTarget.pathname.indexOf(mediaPrefix);
-      const r2Key = decodeURIComponent(mediaIndex >= 0
-        ? parsedTarget.pathname.slice(mediaIndex + mediaPrefix.length)
-        : parsedTarget.pathname.replace(/^\/+/, ""));
-      const meta = request.method === "HEAD" || rangeHeader ? await r2.head(r2Key) : null;
-      if ((request.method === "HEAD" || rangeHeader) && !meta) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
-      let range = null;
-      if (rangeHeader && meta) {
-        const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
-        if (!match || (!match[1] && !match[2])) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
-        const start = match[1] ? Number(match[1]) : Math.max(0, meta.size - Number(match[2]));
-        const end = match[1] ? Math.min(meta.size - 1, match[2] ? Number(match[2]) : meta.size - 1) : meta.size - 1;
-        if (start >= meta.size || end < start) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
-        range = { offset: start, length: end - start + 1 };
-      }
-      const obj = request.method === "HEAD" ? meta : await r2.get(r2Key, range ? { range } : {});
-      if (obj) {
-        const headers = new Headers(corsHeaders(origin));
-        headers.set("Content-Type", "application/octet-stream");
-        headers.set("Content-Disposition", contentDisposition);
-        headers.set("Accept-Ranges", "bytes");
-        headers.set("Cache-Control", "public, max-age=31536000");
-        if (range) {
-          headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${meta.size}`);
-          headers.set("Content-Length", String(range.length));
-        } else if (obj.size != null) headers.set("Content-Length", String(obj.size));
-        return new Response(request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers });
-      }
-    } catch (_) {}
+  // Own media files are served from R2 only when the key is public/accessible.
+  const mediaIndex = parsedTarget.pathname.indexOf("/api/media/");
+  const isOwnHost = ["mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com"].includes(parsedTarget.hostname) ||
+    parsedTarget.origin === url.origin;
+  if (mediaIndex >= 0 && isOwnHost) {
+    if (!r2) return jsonResponse({ error: "الملف غير موجود" }, 404, origin);
+    let r2Key;
+    try { r2Key = decodeURIComponent(parsedTarget.pathname.slice(mediaIndex + "/api/media/".length)); }
+    catch (_) { return jsonResponse({ error: "رابط التحميل غير صالح." }, 400, origin); }
+    if (!(await isAccessibleMediaKey(db, r2Key))) {
+      return jsonResponse({ error: "الملف غير موجود" }, 404, origin);
+    }
+    const meta = request.method === "HEAD" || rangeHeader ? await r2.head(r2Key) : null;
+    if ((request.method === "HEAD" || rangeHeader) && !meta) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
+    let range = null;
+    if (rangeHeader && meta) {
+      const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
+      if (!match || (!match[1] && !match[2])) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
+      const start = match[1] ? Number(match[1]) : Math.max(0, meta.size - Number(match[2]));
+      const end = match[1] ? Math.min(meta.size - 1, match[2] ? Number(match[2]) : meta.size - 1) : meta.size - 1;
+      if (start >= meta.size || end < start) return new Response(null, { status: 416, headers: { ...corsHeaders(origin), "Content-Range": `bytes */${meta.size}` } });
+      range = { offset: start, length: end - start + 1 };
+    }
+    const obj = request.method === "HEAD" ? meta : await r2.get(r2Key, range ? { range } : {});
+    if (!obj) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
+    const headers = new Headers(corsHeaders(origin));
+    headers.set("Content-Type", "application/octet-stream");
+    headers.set("Content-Disposition", contentDisposition);
+    headers.set("Accept-Ranges", "bytes");
+    headers.set("Cache-Control", "public, max-age=86400");
+    if (range) {
+      headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${meta.size}`);
+      headers.set("Content-Length", String(range.length));
+    } else if (obj.size != null) headers.set("Content-Length", String(obj.size));
+    return new Response(request.method === "HEAD" ? null : obj.body, { status: range ? 206 : 200, headers });
   }
 
-  const upstream = await fetch(targetUrl, {
-    method: request.method === "HEAD" ? "HEAD" : "GET",
-    headers: rangeHeader ? { Range: rangeHeader } : {},
-  });
+  if (!isTrustedDownloadUrl(parsedTarget)) {
+    return jsonResponse({ error: "نطاق التحميل غير مسموح به." }, 403, origin);
+  }
+  let upstream;
+  try {
+    upstream = await fetchTrustedDownload(parsedTarget, request);
+  } catch (_) {
+    return jsonResponse({ error: "تعذر الوصول إلى ملف التحميل." }, 502, origin);
+  }
+  if (!upstream) return jsonResponse({ error: "نطاق التحميل غير مسموح به." }, 403, origin);
+  const declaredSize = Number(upstream.headers.get("Content-Length") || 0);
+  if (declaredSize > DOWNLOAD_MAX_BYTES) {
+    return jsonResponse({ error: "حجم الملف أكبر من الحد المسموح للتحميل." }, 413, origin);
+  }
   const headers = new Headers(corsHeaders(origin));
   headers.set("Content-Type", "application/octet-stream");
   headers.set("Content-Disposition", contentDisposition);
-  if (upstream.headers.get("Content-Length")) {
-    headers.set("Content-Length", upstream.headers.get("Content-Length"));
-  }
+  if (upstream.headers.get("Content-Length")) headers.set("Content-Length", upstream.headers.get("Content-Length"));
   if (upstream.headers.get("Content-Range")) headers.set("Content-Range", upstream.headers.get("Content-Range"));
   if (upstream.headers.get("Accept-Ranges")) headers.set("Accept-Ranges", upstream.headers.get("Accept-Ranges"));
-  return new Response(request.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers });
+  return new Response(
+    request.method === "HEAD" ? null : boundedStream(upstream.body, DOWNLOAD_MAX_BYTES),
+    { status: upstream.status, headers }
+  );
 }
 
 function normalizeGeminiAudioMime(rawMime, pathOrUrl = "") {
@@ -513,19 +854,54 @@ async function analyzeAudioWithGemini(env, { audioUrl, storageKey, mode = "full"
   if (!apiKey) throw new Error("مفتاح GEMINI_API_KEY غير مضاف في إعدادات Cloudflare Variables and Secrets.");
   const r2 = getR2Binding(env);
   let audioStream = null, contentLength = 0, mimeType = "audio/mpeg";
+  const GEMINI_MAX_BYTES = 500 * 1024 * 1024;
+  const audioKeyPattern = /^media\/audio\/[A-Za-z0-9._-]+\.(?:mp3|m4a|wav|ogg|oga|opus|aac|flac|wma)$/i;
   let keyToTry = String(storageKey || "").trim();
+  if (keyToTry && !audioKeyPattern.test(keyToTry)) {
+    throw new Error("مفتاح التخزين غير مسموح به للتحليل الصوتي.");
+  }
   if (!keyToTry && audioUrl) {
-    try { keyToTry = decodeURIComponent(new URL(audioUrl, originUrl).pathname.replace(/^\/api\/media\//, "").replace(/^\/+/, "")); } catch (_) {}
+    try {
+      const parsed = new URL(audioUrl, originUrl);
+      const candidate = decodeURIComponent(parsed.pathname.replace(/^\/api\/media\//, "").replace(/^\/+/, ""));
+      if (audioKeyPattern.test(candidate)) keyToTry = candidate;
+    } catch (_) {}
   }
   if (r2 && keyToTry) {
-    const obj = (await r2.get(keyToTry)) || (await r2.get(`media/${keyToTry.replace(/^media\//, "")}`));
-    if (obj) { audioStream = obj.body; contentLength = Number(obj.size || 0); mimeType = obj.httpMetadata?.contentType || (/\.m4a$/i.test(keyToTry) ? "audio/mp4" : "audio/mpeg"); }
+    const obj = await r2.get(keyToTry);
+    if (obj) {
+      if (Number(obj.size || 0) > GEMINI_MAX_BYTES) throw new Error("حجم الملف الصوتي أكبر من الحد المسموح للتحليل.");
+      audioStream = obj.body; contentLength = Number(obj.size || 0);
+      mimeType = obj.httpMetadata?.contentType || (/\.m4a$/i.test(keyToTry) ? "audio/mp4" : "audio/mpeg");
+    }
   }
   if (!audioStream && audioUrl) {
-    const resolvedUrl = audioUrl.startsWith("/") ? `${originUrl}${audioUrl}` : audioUrl;
-    const upstream = await fetch(resolvedUrl);
-    if (!upstream.ok) throw new Error("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.");
-    audioStream = upstream.body; contentLength = Number(upstream.headers.get("Content-Length") || 0);
+    let parsed;
+    try { parsed = new URL(audioUrl, originUrl); } catch (_) { parsed = null; }
+    if (!parsed || !isTrustedDownloadUrl(parsed)) {
+      throw new Error("رابط الملف الصوتي غير مسموح به للتحليل.");
+    }
+    let current = parsed;
+    let upstream = null;
+    for (let hop = 0; hop <= 5; hop++) {
+      if (!isTrustedDownloadUrl(current)) throw new Error("رابط الملف الصوتي غير مسموح به للتحليل.");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 60000);
+      try {
+        upstream = await fetch(current.toString(), { redirect: "manual", signal: controller.signal });
+      } finally { clearTimeout(timer); }
+      if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+        const location = upstream.headers.get("Location");
+        if (!location || hop === 5) throw new Error("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.");
+        current = new URL(location, current);
+        continue;
+      }
+      break;
+    }
+    if (!upstream || !upstream.ok) throw new Error("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.");
+    contentLength = Number(upstream.headers.get("Content-Length") || 0);
+    if (contentLength > GEMINI_MAX_BYTES) throw new Error("حجم الملف الصوتي أكبر من الحد المسموح للتحليل.");
+    audioStream = boundedStream(upstream.body, GEMINI_MAX_BYTES);
     const ct = upstream.headers.get("Content-Type"); if (ct && ct.includes("audio/")) mimeType = ct.split(";")[0].trim();
   }
   if (!audioStream) throw new Error("لم يتم العثور على الملف الصوتي لتحليله. تأكد من رفع الملف أولاً.");
@@ -591,7 +967,7 @@ async function analyzeAudioWithGemini(env, { audioUrl, storageKey, mode = "full"
 }
 
 async function handleApiRoute(request, env, url, context) {
-  const origin = request.headers.get("Origin") || "*";
+  const origin = allowedCorsOrigin(request.headers.get("Origin") || "", url);
   const method = request.method.toUpperCase();
   const path = url.pathname.replace(/^\/api\/?/, "/").replace(/\/+$/, "") || "/";
   const db = getDbBinding(env);
@@ -599,6 +975,17 @@ async function handleApiRoute(request, env, url, context) {
 
   if (method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  }
+
+  if (db && request.headers.get("Authorization") &&
+      !["/auth/change-password", "/auth/logout"].includes(path)) {
+    const actor = await getD1SessionUser(db, request).catch(() => null);
+    if (actor && Number(actor.must_change_password) === 1) {
+      return jsonResponse({
+        error: "يجب تغيير كلمة المرور المؤقتة قبل استخدام لوحة الإدارة.",
+        code: "MUST_CHANGE_PASSWORD",
+      }, 403, origin);
+    }
   }
 
   if (path === "/app-release" && method === "GET") {
@@ -728,42 +1115,17 @@ async function handleApiRoute(request, env, url, context) {
 
   // أبقِ ترحيل قاعدة البيانات صريحاً؛ تشغيل DDL مع كل طلب API يسبب تعارضات ويعطل القراءة.
   if (path === "/init-d1") {
-    if (!db) {
-      return jsonResponse(
-        {
-          status: "waiting_for_binding",
-          message: "تم تشغيل _worker.js لكن ربط قاعدة بيانات D1 غير ظاهر في المتغيرات حالياً.",
-          detectedEnvKeys: Object.keys(env || {}),
-          dbBound: false,
-          r2Bound: Boolean(r2),
-          howToFix:
-            "ادخل إلى Cloudflare Dashboard -> Settings -> Bindings وأضف ربط D1 و R2 ثم أعد النشر، أو راجع wrangler.toml.",
-        },
-        200,
-        origin
-      );
-    }
+    if (method !== "POST") return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
+    const migrationSecret = String(env.DSACMS_MIGRATION_SECRET || "");
+    const providedSecret = String(request.headers.get("X-Migration-Secret") || "");
+    const secretOk = Boolean(migrationSecret && providedSecret &&
+      timingSafeEqual(await sha256Hex(providedSecret), await sha256Hex(migrationSecret)));
+    const actor = db ? await getD1SessionUser(db, request).catch(() => null) : null;
+    const adminOk = Boolean(actor && ["admin", "site_admin"].includes(String(actor.role || "").toLowerCase()));
+    if (!secretOk && !adminOk) return jsonResponse({ error: "غير مصرح." }, 401, origin);
+    if (!db) return jsonResponse({ error: "ربط قاعدة البيانات غير مهيأ." }, 503, origin);
     const migInfo = await ensureD1SchemaAndMigrate(db, env);
-    const matCount = await db.prepare("SELECT COUNT(*) as c FROM materials").first();
-    const catCount = await db.prepare("SELECT COUNT(*) as c FROM categories").first();
-    const lecCount = await db.prepare("SELECT COUNT(*) as c FROM lectures").first();
-    const userCount = await db.prepare("SELECT COUNT(*) as c FROM users").first();
-    return jsonResponse(
-      {
-        status: "ok",
-        message: "Cloudflare D1 و R2 جاهزان لمعالجة بيانات الموقع وملفاته.",
-        detectedEnvKeys: Object.keys(env || {}),
-        dbBound: true,
-        r2Bound: Boolean(r2),
-        materialsCount: matCount?.c || 0,
-        categoriesCount: catCount?.c || 0,
-        lecturesCount: lecCount?.c || 0,
-        usersCount: userCount?.c || 0,
-        migration: migInfo,
-      },
-      200,
-      origin
-    );
+    return jsonResponse({ status: "ok", migration: migInfo }, 200, origin);
   }
 
   if (path === "/ai/analyze-audio" && method === "POST") {
@@ -791,13 +1153,39 @@ async function handleApiRoute(request, env, url, context) {
     const uploader = db ? await getD1SessionUser(db, request).catch(() => null) : null;
     if (!uploader) return jsonResponse({ error: "authentication is required" }, 401, origin);
     if (!["admin", "site_admin", "manager"].includes(String(uploader.role || "").toLowerCase())) return jsonResponse({ error: "forbidden" }, 403, origin);
-    const key = url.searchParams.get("key") || `media/audio/${Date.now()}.mp3`;
-    if (!/^media\/(?:audio|books)\/[A-Za-z0-9._/-]{1,220}$/.test(key) || key.includes("..")) return jsonResponse({ error: "مسار التخزين غير صالح." }, 400, origin);
-    const contentType = request.headers.get("Content-Type") || "application/octet-stream";
-    await r2.put(key, request.body, {
-      httpMetadata: { contentType },
-    });
-    const fileUrl = `${url.origin}/api/media/${key.replace(/^\/+/, "")}`;
+    const key = url.searchParams.get("key") || "";
+    const keyMatch = key.match(/^media\/(audio|books)\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.([a-z0-9]+)$/i);
+    if (!keyMatch || key.includes("..")) return jsonResponse({ error: "مسار التخزين غير صالح." }, 400, origin);
+    const folder = keyMatch[1].toLowerCase();
+    const ext = keyMatch[2].toLowerCase();
+    if (!UPLOAD_TYPES[ext]) return jsonResponse({ error: "صيغة الملف غير مدعومة." }, 415, origin);
+    if ((folder === "books") !== (ext === "pdf")) return jsonResponse({ error: "نوع الملف لا يطابق مجلد التخزين." }, 415, origin);
+    const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (!UPLOAD_TYPES[ext].includes(contentType)) return jsonResponse({ error: "نوع الملف لا يطابق امتداده." }, 415, origin);
+    const declaredSize = Number(request.headers.get("Content-Length") || 0);
+    if (declaredSize > UPLOAD_MAX_BYTES) return jsonResponse({ error: "حجم الملف أكبر من 500 ميغابايت." }, 413, origin);
+    if (!request.body) return jsonResponse({ error: "الملف فارغ." }, 400, origin);
+    if (await r2.head(key)) return jsonResponse({ error: "يوجد ملف بهذا المسار مسبقاً؛ لن تتم الكتابة فوقه." }, 409, origin);
+    const { prefix, stream } = await readUploadPrefix(request.body);
+    if (!uploadSignatureOk(ext, prefix)) return jsonResponse({ error: "محتوى الملف لا يطابق صيغته المعلنة." }, 415, origin);
+    let streamedBytes = 0;
+    const bounded = stream.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        streamedBytes += chunk.byteLength;
+        if (streamedBytes > UPLOAD_MAX_BYTES) throw new Error("UPLOAD_TOO_LARGE");
+        controller.enqueue(chunk);
+      },
+    }));
+    try {
+      await r2.put(key, bounded, {
+        httpMetadata: { contentType: UPLOAD_TYPES[ext][0], cacheControl: "public, max-age=2592000" },
+      });
+    } catch (uploadError) {
+      await r2.delete(key).catch(() => {});
+      if (streamedBytes > UPLOAD_MAX_BYTES) return jsonResponse({ error: "حجم الملف أكبر من 500 ميغابايت." }, 413, origin);
+      throw uploadError;
+    }
+    const fileUrl = `${url.origin}/api/media/${key}`;
     return jsonResponse({ ok: true, fileUrl, storageKey: key }, 200, origin);
   }
 
@@ -806,14 +1194,35 @@ async function handleApiRoute(request, env, url, context) {
     if (!env.ARCHIVE_WORKER || !env.MEDIA_UPLOAD_SECRET) {
       return jsonResponse({ error: "مسار Internet Archive الاحتياطي غير مهيأ" }, 503, origin);
     }
+    const sessionRequest = new Request(request.url, {
+      headers: { Authorization: `Bearer ${String(request.headers.get("X-Session-Token") || "")}` },
+    });
+    const actor = db ? await getD1SessionUser(db, sessionRequest).catch(() => null) : null;
+    if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+    if (!["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase())) {
+      return jsonResponse({ error: "forbidden" }, 403, origin);
+    }
+    const archiveSize = Number(request.headers.get("Content-Length") || 0);
+    if (archiveSize > 90 * 1024 * 1024) return jsonResponse({ error: "حجم الملف أكبر من حد الأرشيف الاحتياطي." }, 413, origin);
+    const archiveType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    const allowedArchiveTypes = new Set(Object.values(UPLOAD_TYPES).flat());
+    if (!allowedArchiveTypes.has(archiveType)) return jsonResponse({ error: "نوع الملف غير مدعوم." }, 415, origin);
     const headers = new Headers({
       "Authorization": request.headers.get("Authorization") || "",
       "Content-Type": request.headers.get("Content-Type") || "application/octet-stream",
       "Origin": request.headers.get("Origin") || "",
     });
-    const archiveResponse = await env.ARCHIVE_WORKER.fetch(new Request("https://dsacms-archive-worker/upload", {
-      method: "PUT", headers, body: request.body,
-    }));
+    let archiveRequest;
+    try {
+      archiveRequest = new Request("https://dsacms-archive-worker/upload", {
+        method: "PUT", headers, body: request.body,
+      });
+    } catch (_) {
+      archiveRequest = new Request("https://dsacms-archive-worker/upload", {
+        method: "PUT", headers, body: request.body, duplex: "half",
+      });
+    }
+    const archiveResponse = await env.ARCHIVE_WORKER.fetch(archiveRequest);
     return new Response(archiveResponse.body, {
       status: archiveResponse.status,
       headers: { "Content-Type": archiveResponse.headers.get("Content-Type") || "application/json; charset=utf-8", "Cache-Control": "no-store", ...corsHeaders(origin) },
@@ -823,7 +1232,12 @@ async function handleApiRoute(request, env, url, context) {
   // قراءة الملفات من R2 مع دعم طلبات الوسائط ذات النطاق الجزئي (stream seeking).
   if (path.startsWith("/media/") && (method === "GET" || method === "HEAD")) {
     if (!r2) return jsonResponse({ error: "R2 not bound" }, 404, origin);
-    const key = decodeURIComponent(path.replace(/^\/media\//, ""));
+    let key;
+    try { key = decodeURIComponent(path.replace(/^\/media\//, "")); }
+    catch (_) { return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin); }
+    if (!(await isAccessibleMediaKey(db, key))) {
+      return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
+    }
     const rangeHeader = request.headers.get("Range");
     const meta = method === "HEAD" || rangeHeader ? await r2.head(key) : null;
     if ((method === "HEAD" || rangeHeader) && !meta) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
@@ -843,13 +1257,14 @@ async function handleApiRoute(request, env, url, context) {
     const obj = method === "HEAD" ? meta : await r2.get(key, range ? { range } : {});
     if (!obj) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
     const headers = new Headers(corsHeaders(origin));
-    const ext = getRealExt(key, ".mp3");
-    const mime =
-      obj.httpMetadata?.contentType ||
-      (ext === ".pdf" ? "application/pdf" : ext === ".m4a" ? "audio/mp4" : "audio/mpeg");
+    const extName = (key.match(/\.([a-z0-9]+)$/i)?.[1] || "").toLowerCase();
+    const mime = extName === "apk"
+      ? "application/vnd.android.package-archive"
+      : (UPLOAD_TYPES[extName]?.[0] || "application/octet-stream");
     headers.set("Content-Type", mime);
+    headers.set("Content-Security-Policy", "sandbox");
     headers.set("Accept-Ranges", "bytes");
-    headers.set("Cache-Control", "public, max-age=31536000");
+    headers.set("Cache-Control", key.startsWith("media/") ? "public, max-age=2592000" : "public, max-age=86400");
     if (range) {
       const first = range.offset;
       const last = first + range.length - 1;
@@ -869,9 +1284,14 @@ async function handleApiRoute(request, env, url, context) {
       const rawName = String(body.filename || body.name || "file.mp3");
       const extMatch = rawName.match(/\.([a-zA-Z0-9]+)$/);
       const ext = extMatch ? extMatch[1].toLowerCase() : "mp3";
-      const allowedExts = ["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "wma", "pdf"];
+      const allowedExts = Object.keys(UPLOAD_TYPES);
       if (!allowedExts.includes(ext)) return jsonResponse({ error: "صيغة الملف غير مدعومة" }, 400, origin);
-      const isPdf = ext === "pdf" || String(body.contentType || "").includes("pdf");
+      if (Number(body.size) > UPLOAD_MAX_BYTES) return jsonResponse({ error: "حجم الملف أكبر من 500 ميغابايت." }, 413, origin);
+      const declaredType = String(body.contentType || "").split(";")[0].trim().toLowerCase();
+      if (declaredType && !UPLOAD_TYPES[ext].includes(declaredType)) {
+        return jsonResponse({ error: "نوع الملف لا يطابق امتداده." }, 415, origin);
+      }
+      const isPdf = ext === "pdf";
       const folder = isPdf ? "books" : "audio";
       const randomId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const key = `media/${folder}/${randomId}.${ext}`;
@@ -882,7 +1302,7 @@ async function handleApiRoute(request, env, url, context) {
         itemId: archiveItemId,
         key: `media.${ext}`,
         size: Number(body.size),
-        contentType: body.contentType || (isPdf ? "application/pdf" : "audio/mpeg"),
+        contentType: UPLOAD_TYPES[ext][0],
         title: String(body.title || rawName).slice(0, 500),
         description: String(body.description || "").slice(0, 2000),
         origin,
@@ -897,7 +1317,7 @@ async function handleApiRoute(request, env, url, context) {
           fileUrl: r2 ? fileUrl : null,
           publicUrl: r2 ? fileUrl : null,
           storageKey: r2 ? key : null,
-          contentType: body.contentType || (isPdf ? "application/pdf" : "audio/mpeg"),
+          contentType: UPLOAD_TYPES[ext][0],
           maxBytes: 500 * 1024 * 1024,
           archiveUploadUrl,
           archiveUploadToken: archiveToken,
@@ -910,7 +1330,7 @@ async function handleApiRoute(request, env, url, context) {
 
 
   if (path === "/status" || path === "/health") {
-    return jsonResponse({ status: db ? "ok" : "waiting_for_binding", dbBound: Boolean(db), r2Bound: Boolean(r2) }, 200, origin);
+    return jsonResponse({ status: "ok" }, 200, origin);
   }
 
   // 2. تشغيل جميع مسارات الموقع من قاعدة بيانات Cloudflare D1 مباشرة
@@ -953,17 +1373,67 @@ async function handleApiRoute(request, env, url, context) {
     }
 
     if (path === "/auth/login" && method === "POST") {
+      await ensureLoginAttemptsTable(db);
       const b = await request.json().catch(() => ({}));
       const identifier = String(b.email || b.username || b.identifier || "").trim().toLowerCase();
       const pass = String(b.password || "");
-      const passHash = await sha256Hex(pass);
+      const clientIp = String(request.headers.get("CF-Connecting-IP") ||
+        String(request.headers.get("X-Forwarded-For") || "").split(",")[0] || "unknown").trim();
+      const nowSec = Math.floor(Date.now() / 1000);
+      const attemptLimits = [
+        { keyHash: await sha256Hex(`ip:${clientIp}|user:${identifier}`), limit: 5 },
+        { keyHash: await sha256Hex(`ip:${clientIp}`), limit: 20 },
+      ];
+      const attemptKeys = attemptLimits.map((entry) => entry.keyHash);
+      const placeholders = attemptKeys.map(() => "?").join(",");
+      const { results: attemptRows = [] } = await db.prepare(
+        `SELECT key_hash, failures, window_start, locked_until FROM login_attempts WHERE key_hash IN (${placeholders})`
+      ).bind(...attemptKeys).all();
+      const lockedUntil = Math.max(0, ...(attemptRows || []).map((row) => Number(row.locked_until || 0)));
+      if (lockedUntil > nowSec) {
+        const retryAfter = lockedUntil - nowSec;
+        return new Response(JSON.stringify({
+          error: `محاولات دخول فاشلة كثيرة. حاول مرة أخرى بعد ${Math.ceil(retryAfter / 60)} دقيقة.`,
+          retry_after: retryAfter,
+        }), {
+          status: 429,
+          headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(retryAfter), ...corsHeaders(origin) },
+        });
+      }
+      const recordFailure = async () => {
+        for (const { keyHash, limit } of attemptLimits) {
+          await db.prepare(
+            `INSERT INTO login_attempts (key_hash, failures, window_start, locked_until, updated_at)
+             VALUES (?, 1, ?, 0, ?)
+             ON CONFLICT(key_hash) DO UPDATE SET
+               failures = CASE WHEN login_attempts.window_start <= ? - 900 THEN 1 ELSE login_attempts.failures + 1 END,
+               window_start = CASE WHEN login_attempts.window_start <= ? - 900 THEN ? ELSE login_attempts.window_start END,
+               locked_until = CASE
+                 WHEN (CASE WHEN login_attempts.window_start <= ? - 900 THEN 1 ELSE login_attempts.failures + 1 END) >= ?
+                 THEN ? + 900 ELSE login_attempts.locked_until END,
+               updated_at = ?`
+          ).bind(keyHash, nowSec, nowSec, nowSec, nowSec, nowSec, nowSec, limit, nowSec, nowSec).run();
+        }
+      };
 
-      const localUser = await db
+      const localUser = identifier ? await db
         .prepare("SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?")
         .bind(identifier, identifier)
-        .first();
+        .first() : null;
+      const verification = localUser
+        ? await verifyPassword(pass, localUser.password_hash)
+        : { ok: false, needsUpgrade: false };
 
-      if (localUser && localUser.status !== "inactive" && localUser.password_hash === passHash) {
+      if (localUser && verification.ok && localUser.status === "pending") {
+        return jsonResponse({ error: "حسابك بانتظار موافقة مدير الموقع. ستتمكن من تسجيل الدخول بعد اعتماد الطلب وتحديد دورك." }, 403, origin);
+      }
+      if (localUser && verification.ok && localUser.status === "active") {
+        await db.prepare(`DELETE FROM login_attempts WHERE key_hash IN (${placeholders})`)
+          .bind(...attemptKeys).run();
+        if (verification.needsUpgrade) {
+          await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
+            .bind(await hashPassword(pass), localUser.id).run();
+        }
         const token = `d1_${crypto.randomUUID()}_${await sha256Hex(localUser.email + ":" + Date.now())}`;
         const tokenHash = await sha256Hex(token);
         const expiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
@@ -990,6 +1460,7 @@ async function handleApiRoute(request, env, url, context) {
           origin
         );
       }
+      await recordFailure();
       return jsonResponse({ error: "اسم المستخدم أو كلمة المرور غير صحيحة" }, 401, origin);
     }
 
@@ -997,13 +1468,126 @@ async function handleApiRoute(request, env, url, context) {
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
       const b = await request.json().catch(() => ({}));
-      if (String(b.newPassword || "").length < 8) return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف" }, 400, origin);
+      if (!passwordPolicyOk(String(b.newPassword || ""))) {
+        return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
+      }
       const user = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(actor.id).first();
-      if (!user || user.password_hash !== await sha256Hex(String(b.currentPassword || ""))) {
+      const verification = user
+        ? await verifyPassword(String(b.currentPassword || ""), user.password_hash)
+        : { ok: false };
+      if (!user || !verification.ok) {
         return jsonResponse({ error: "كلمة المرور الحالية غير صحيحة" }, 401, origin);
       }
-      await db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?").bind(await sha256Hex(String(b.newPassword)), actor.id).run();
+      await db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?")
+        .bind(await hashPassword(String(b.newPassword)), actor.id).run();
+      const currentToken = String(request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+      await db.prepare("DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?")
+        .bind(actor.id, await sha256Hex(currentToken)).run();
       await writeAuditLog(db, request, "CHANGE_PASSWORD", actor.username || actor.email);
+      return jsonResponse({ ok: true }, 200, origin);
+    }
+
+
+    if (path === "/auth/invite" && method === "GET") {
+      await ensureAdminInvitesTable(db);
+      const token = String(url.searchParams.get("token") || "").trim();
+      if (!token) return jsonResponse({ error: "رابط الدعوة غير صالح." }, 400, origin);
+      const invite = await db.prepare("SELECT * FROM admin_invites WHERE token_hash = ?")
+        .bind(await sha256Hex(token)).first();
+      if (!invite || invite.revoked_at || invite.used_at) {
+        return jsonResponse({ error: "رابط الدعوة غير صالح أو تم استخدامه من قبل." }, 404, origin);
+      }
+      if (new Date(invite.expires_at).getTime() <= Date.now()) {
+        return jsonResponse({ error: "انتهت صلاحية رابط الدعوة. اطلب رابطاً جديداً من مدير الموقع." }, 410, origin);
+      }
+      return jsonResponse({ valid: true, intendedUsername: invite.intended_username || "", expiresAt: invite.expires_at }, 200, origin);
+    }
+
+    if (path === "/auth/invite/register" && method === "POST") {
+      await ensureAdminInvitesTable(db);
+      const b = await request.json().catch(() => ({}));
+      const token = String(b.token || "").trim();
+      const name = String(b.name || "").trim().slice(0, 80);
+      const username = normalizeUsername(b.username);
+      const password = String(b.password || "");
+      if (!token || name.length < 2) return jsonResponse({ error: "الاسم ورابط الدعوة مطلوبان." }, 400, origin);
+      if (!isValidUsername(username)) return jsonResponse({ error: "اسم المستخدم يجب أن يكون رقم هاتف أو أحرفاً إنجليزية وأرقاماً بدون مسافات." }, 400, origin);
+      if (!passwordPolicyOk(password)) return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
+      const invite = await db.prepare("SELECT * FROM admin_invites WHERE token_hash = ?")
+        .bind(await sha256Hex(token)).first();
+      if (!invite || invite.revoked_at || invite.used_at) {
+        return jsonResponse({ error: "رابط الدعوة غير صالح أو تم استخدامه من قبل." }, 404, origin);
+      }
+      if (new Date(invite.expires_at).getTime() <= Date.now()) {
+        return jsonResponse({ error: "انتهت صلاحية رابط الدعوة. اطلب رابطاً جديداً من مدير الموقع." }, 410, origin);
+      }
+      if (invite.intended_username && invite.intended_username !== username) {
+        return jsonResponse({ error: "هذه الدعوة مخصصة لرقم هاتف آخر." }, 403, origin);
+      }
+      const email = username.includes("@") ? username : `${username.replace(/^\+/, "")}@dsacms.local`;
+      const existing = await db.prepare("SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?")
+        .bind(username, email).first();
+      if (existing) return jsonResponse({ error: "اسم المستخدم أو رقم الهاتف مستخدم مسبقاً." }, 409, origin);
+      const claim = await db.prepare(
+        "UPDATE admin_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL"
+      ).bind(new Date().toISOString(), invite.id).run();
+      if (Number(claim.meta?.changes || 0) === 0) {
+        return jsonResponse({ error: "رابط الدعوة تم استخدامه من قبل." }, 409, origin);
+      }
+      try {
+        const result = await db.prepare(
+          "INSERT INTO users (name, email, username, password_hash, role, status) VALUES (?, ?, ?, ?, 'viewer', 'pending')"
+        ).bind(name, email, username, await hashPassword(password)).run();
+        await db.prepare("UPDATE admin_invites SET used_by_user_id = ? WHERE id = ?")
+          .bind(result.meta.last_row_id, invite.id).run();
+        await db.prepare("INSERT INTO audit_logs (action, actor, details) VALUES (?, ?, ?)")
+          .bind("INVITE_REGISTER", username, name).run();
+        return jsonResponse({ ok: true, pending: true }, 201, origin);
+      } catch (_) {
+        await db.prepare("UPDATE admin_invites SET used_at = NULL WHERE id = ?").bind(invite.id).run();
+        return jsonResponse({ error: "تعذر إنشاء الحساب. تحقق من البيانات وحاول مرة أخرى." }, 409, origin);
+      }
+    }
+
+    if (path === "/auth/invites" && ["GET", "POST"].includes(method)) {
+      await ensureAdminInvitesTable(db);
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      if (!["admin", "site_admin"].includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+      if (method === "GET") {
+        const { results } = await db.prepare(
+          "SELECT id, intended_username, expires_at, used_at, used_by_user_id, revoked_at, created_at FROM admin_invites ORDER BY id DESC LIMIT 20"
+        ).all();
+        return jsonResponse(results || [], 200, origin);
+      }
+      const b = await request.json().catch(() => ({}));
+      const intendedUsername = normalizeUsername(b.username);
+      if (intendedUsername && !isValidUsername(intendedUsername)) {
+        return jsonResponse({ error: "رقم الهاتف أو اسم المستخدم غير صالح." }, 400, origin);
+      }
+      const token = randomInviteToken();
+      const expiresAt = new Date(Date.now() + 48 * 3600000).toISOString();
+      const result = await db.prepare(
+        "INSERT INTO admin_invites (token_hash, intended_username, created_by, expires_at) VALUES (?, ?, ?, ?)"
+      ).bind(await sha256Hex(token), intendedUsername, actor.id, expiresAt).run();
+      await writeAuditLog(db, request, "CREATE_INVITE", intendedUsername || "open");
+      return jsonResponse({
+        id: result.meta.last_row_id,
+        inviteUrl: `${url.origin}/invite?token=${encodeURIComponent(token)}`,
+        intendedUsername,
+        expiresAt,
+      }, 201, origin);
+    }
+
+    const inviteId = path.match(/^\/auth\/invites\/(\d+)$/)?.[1];
+    if (inviteId && method === "DELETE") {
+      await ensureAdminInvitesTable(db);
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      if (!["admin", "site_admin"].includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+      await db.prepare("UPDATE admin_invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL")
+        .bind(new Date().toISOString(), inviteId).run();
+      await writeAuditLog(db, request, "REVOKE_INVITE", inviteId);
       return jsonResponse({ ok: true }, 200, origin);
     }
 
@@ -1024,10 +1608,15 @@ async function handleApiRoute(request, env, url, context) {
         const email = String(b.email || (username.includes("@") ? username : `${username}@dsacms.local`)).trim().toLowerCase();
         const allowedRoles = ["admin", "site_admin", "manager", "SHEIKH", "sheikh", "viewer", "app_developer"];
         if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
-        if (!username || password.length < 8) return jsonResponse({ error: "username and a password of at least 8 characters are required" }, 400, origin);
+        if (!username || !passwordPolicyOk(password)) {
+          return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
+        }
+        const duplicate = await db.prepare("SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?")
+          .bind(username, email).first();
+        if (duplicate) return jsonResponse({ error: "اسم المستخدم أو البريد مستخدم مسبقاً" }, 409, origin);
         try {
           const result = await db.prepare("INSERT INTO users (name, email, username, password_hash, role, status) VALUES (?, ?, ?, ?, ?, 'active')")
-            .bind(String(b.name || username), email, username, await sha256Hex(password), String(b.role || "manager")).run();
+            .bind(String(b.name || username), email, username, await hashPassword(password), String(b.role || "manager")).run();
           const created = await db.prepare("SELECT id, name, email, username, role, status FROM users WHERE id = ?").bind(result.meta.last_row_id).first();
           await writeAuditLog(db, request, "CREATE_USER", username);
           return jsonResponse(created, 201, origin);
@@ -1046,9 +1635,20 @@ async function handleApiRoute(request, env, url, context) {
         if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
         const existing = await db.prepare("SELECT * FROM users WHERE id = ?").bind(decodeURIComponent(userId)).first();
         if (!existing) return jsonResponse({ error: "المستخدم غير موجود" }, 404, origin);
-        const passwordHash = b.password ? await sha256Hex(String(b.password)) : existing.password_hash;
+        if (existing.status === "pending" && b.status === "active" && (!b.role || b.role === "viewer")) {
+          return jsonResponse({ error: "حدد دور المستخدم قبل اعتماد طلب الانضمام." }, 400, origin);
+        }
+        const nextUsername = normalizeUsername(b.username ?? existing.username);
+        const nextEmail = String(b.email ?? existing.email).trim().toLowerCase();
+        const duplicate = await db.prepare("SELECT id FROM users WHERE id != ? AND (LOWER(username) = ? OR LOWER(email) = ?)")
+          .bind(existing.id, nextUsername, nextEmail).first();
+        if (duplicate) return jsonResponse({ error: "اسم المستخدم أو البريد مستخدم مسبقاً" }, 409, origin);
+        if (b.password && !passwordPolicyOk(String(b.password))) {
+          return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
+        }
+        const passwordHash = b.password ? await hashPassword(String(b.password)) : existing.password_hash;
         await db.prepare("UPDATE users SET name = ?, email = ?, username = ?, role = ?, status = ?, password_hash = ? WHERE id = ?")
-          .bind(b.name ?? existing.name, b.email ?? existing.email, b.username ?? existing.username, b.role ?? existing.role, b.status ?? existing.status, passwordHash, existing.id).run();
+          .bind(b.name ?? existing.name, nextEmail, nextUsername, b.role ?? existing.role, b.status ?? existing.status, passwordHash, existing.id).run();
         if (b.password) await db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(existing.id).run();
         const updated = await db.prepare("SELECT id, name, email, username, role, status FROM users WHERE id = ?").bind(existing.id).first();
         await writeAuditLog(db, request, "UPDATE_USER", userId);
@@ -1339,7 +1939,7 @@ async function handleApiRoute(request, env, url, context) {
         id: String(row.id ?? ""),
         name: row.name || row.title || "",
         description: row.description || "",
-        icon: row.icon || "📚",
+        icon: sanitizeCategoryIcon(row.icon),
       })).sort((a, b) => Number(a.id) - Number(b.id));
       return jsonResponse(formatted, 200, origin);
     }
@@ -1347,7 +1947,7 @@ async function handleApiRoute(request, env, url, context) {
       const b = await request.json();
       const res = await db
         .prepare("INSERT INTO categories (name, description, icon) VALUES (?, ?, ?)")
-        .bind(b.name || b.title, b.description || "", b.icon || "📚")
+        .bind(b.name || b.title, b.description || "", sanitizeCategoryIcon(b.icon))
         .run();
       const created = await db.prepare("SELECT * FROM categories WHERE id = ?").bind(res.meta.last_row_id).first();
       await writeAuditLog(db, request, "CREATE_CATEGORY", created?.name || b.name || b.title || "");
@@ -1358,7 +1958,7 @@ async function handleApiRoute(request, env, url, context) {
       const b = await request.json();
       await db.batch([
         db.prepare("UPDATE categories SET name = COALESCE(?, name), description = COALESCE(?, description), icon = COALESCE(?, icon) WHERE id = ?")
-          .bind(b.name || b.title || null, b.description ?? null, b.icon ?? null, id),
+          .bind(b.name || b.title || null, b.description ?? null, b.icon === undefined ? null : sanitizeCategoryIcon(b.icon), id),
         db.prepare("UPDATE materials SET category_name = (SELECT name FROM categories WHERE id = ?) WHERE CAST(category_id AS TEXT) = ?")
           .bind(id, String(id)),
       ]);
@@ -1375,32 +1975,35 @@ async function handleApiRoute(request, env, url, context) {
     }
 
     if (path === "/materials" && method === "GET") {
+      const actor = await getD1SessionUser(db, request).catch(() => null);
+      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
       const [matsRes, catsRes] = await Promise.all([
-        db.prepare("SELECT * FROM materials").all(),
+        privileged
+          ? db.prepare("SELECT * FROM materials").all()
+          : db.prepare("SELECT * FROM materials WHERE LOWER(COALESCE(status, 'published')) = 'published'").all(),
         db.prepare("SELECT * FROM categories").all().catch(() => ({ results: [] })),
       ]);
       const catsById = new Map((catsRes.results || []).map((row) => [String(row.id), row.name || row.title || ""]));
-      const formatted = (matsRes.results || []).map((row) => ({
-        ...row,
-        id: String(row.id ?? ""),
-        title: row.title || row.name || "",
-        category_name: row.category_name || catsById.get(String(row.category_id ?? row.categoryId ?? "")) || "عام",
-        body: parseJsonField(row.body, []),
-        keywords: parseJsonField(row.keywords, []),
-      })).sort((a, b) => {
-        const dateA = new Date(a.published_at || a.pubDate || a.created_at || a.id || 0).getTime() || Number(a.id) || 0;
-        const dateB = new Date(b.published_at || b.pubDate || b.created_at || b.id || 0).getTime() || Number(b.id) || 0;
+      const formatted = (matsRes.results || []).map((row) => {
+        const shaped = shapeMaterial(row, privileged);
+        shaped.category_name = row.category_name || catsById.get(String(row.category_id ?? row.categoryId ?? "")) || "عام";
+        return shaped;
+      }).sort((a, b) => {
+        const dateA = new Date(a.published_at || a.created_at || a.id || 0).getTime() || Number(a.id) || 0;
+        const dateB = new Date(b.published_at || b.created_at || b.id || 0).getTime() || Number(b.id) || 0;
         return dateB - dateA;
       });
       return jsonResponse(formatted, 200, origin);
     }
     if (path.startsWith("/materials/") && method === "GET") {
       const id = path.split("/")[2];
+      const actor = await getD1SessionUser(db, request).catch(() => null);
+      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
       const r = await db.prepare("SELECT * FROM materials WHERE id = ?").bind(id).first();
-      if (!r) return jsonResponse({ error: "المادة غير موجودة" }, 404, origin);
-      r.body = (() => { try { return JSON.parse(r.body || "[]"); } catch (_) { return []; } })();
-      r.keywords = (() => { try { return JSON.parse(r.keywords || "[]"); } catch (_) { return []; } })();
-      return jsonResponse(r, 200, origin);
+      if (!r || (!privileged && String(r.status || "published").toLowerCase() !== "published")) {
+        return jsonResponse({ error: "المادة غير موجودة" }, 404, origin);
+      }
+      return jsonResponse(shapeMaterial(r, privileged), 200, origin);
     }
     if (path === "/materials" && method === "POST") {
       const b = await request.json();
@@ -1410,8 +2013,20 @@ async function handleApiRoute(request, env, url, context) {
         const cRow = await db.prepare("SELECT name FROM categories WHERE CAST(id AS TEXT) = ?").bind(String(catId)).first();
         if (cRow?.name) catName = cRow.name;
       }
-      const audioUrl = b.audio_url || b.audioUrl || b.audio || null;
-      const docUrl = b.document_url || b.documentUrl || b.pdf || null;
+      const audioUrl = validateMaterialUrl(b.audio_url || b.audioUrl || b.audio || "");
+      const docUrl = validateMaterialUrl(b.document_url || b.documentUrl || b.pdf || "");
+      const archiveUrl = validateMaterialUrl(b.archive_url || b.archiveUrl || "");
+      if (audioUrl === null || docUrl === null || archiveUrl === null) {
+        return jsonResponse({ error: "روابط الصوت أو PDF أو الأرشيف يجب أن تكون HTTPS أو مسارات وسائط معروفة." }, 400, origin);
+      }
+      const storageKey = String(b.storage_key || b.storageKey || "").trim() || null;
+      if (storageKey && !isPublicMediaKey(storageKey)) {
+        return jsonResponse({ error: "مفتاح التخزين غير صالح." }, 400, origin);
+      }
+      const materialStatus = String(b.status || "published").toLowerCase();
+      if (!["published", "draft", "archived"].includes(materialStatus)) {
+        return jsonResponse({ error: "حالة المادة غير صالحة." }, 400, origin);
+      }
       const cType = b.content_type || b.contentType || b.type || (audioUrl ? "audio" : docUrl ? "book" : "article");
       const res = await db
         .prepare(
@@ -1426,14 +2041,14 @@ async function handleApiRoute(request, env, url, context) {
           catId,
           catName,
           cType,
-          audioUrl,
-          docUrl,
-          b.archive_url || b.archiveUrl || null,
-          b.storage_key || b.storageKey || null,
+          audioUrl || null,
+          docUrl || null,
+          archiveUrl || null,
+          storageKey,
           Number(b.duration_seconds ?? b.durationSeconds ?? b.duration ?? 0),
           JSON.stringify(b.body || []),
           JSON.stringify(b.keywords || []),
-          String(b.status || "published").toLowerCase(),
+          materialStatus,
           b.published_at || b.pubDate || new Date().toISOString()
         )
         .run();
@@ -1453,8 +2068,19 @@ async function handleApiRoute(request, env, url, context) {
         const cRow = await db.prepare("SELECT name FROM categories WHERE CAST(id AS TEXT) = ?").bind(String(catId)).first();
         if (cRow?.name) catName = cRow.name;
       }
-      const audioUrl = b.audio_url !== undefined ? b.audio_url : b.audioUrl !== undefined ? b.audioUrl : b.audio !== undefined ? b.audio : existing.audio_url;
-      const docUrl = b.document_url !== undefined ? b.document_url : b.documentUrl !== undefined ? b.documentUrl : b.pdf !== undefined ? b.pdf : existing.document_url;
+      const rawAudioUrl = b.audio_url !== undefined ? b.audio_url : b.audioUrl !== undefined ? b.audioUrl : b.audio !== undefined ? b.audio : existing.audio_url;
+      const rawDocUrl = b.document_url !== undefined ? b.document_url : b.documentUrl !== undefined ? b.documentUrl : b.pdf !== undefined ? b.pdf : existing.document_url;
+      const rawArchiveUrl = b.archive_url !== undefined ? b.archive_url : b.archiveUrl !== undefined ? b.archiveUrl : existing.archive_url;
+      const audioUrl = validateMaterialUrl(rawAudioUrl || "");
+      const docUrl = validateMaterialUrl(rawDocUrl || "");
+      const archiveUrl = validateMaterialUrl(rawArchiveUrl || "");
+      if (audioUrl === null || docUrl === null || archiveUrl === null) {
+        return jsonResponse({ error: "روابط الصوت أو PDF أو الأرشيف يجب أن تكون HTTPS أو مسارات وسائط معروفة." }, 400, origin);
+      }
+      const materialStatus = String(b.status || existing.status || "published").toLowerCase();
+      if (!["published", "draft", "archived"].includes(materialStatus)) {
+        return jsonResponse({ error: "حالة المادة غير صالحة." }, 400, origin);
+      }
       const cType = b.content_type || b.contentType || b.type || existing.content_type || (audioUrl ? "audio" : "article");
 
       await db
@@ -1471,13 +2097,13 @@ async function handleApiRoute(request, env, url, context) {
           catId,
           catName,
           cType,
-          audioUrl,
-          docUrl,
-          b.archive_url ?? b.archiveUrl ?? existing.archive_url,
+          audioUrl || null,
+          docUrl || null,
+          archiveUrl || null,
           Number(b.duration_seconds ?? b.durationSeconds ?? b.duration ?? existing.duration ?? 0),
           b.body !== undefined ? JSON.stringify(b.body) : existing.body,
           b.keywords !== undefined ? JSON.stringify(b.keywords) : existing.keywords,
-          String(b.status || existing.status || "published").toLowerCase(),
+          materialStatus,
           b.published_at || b.pubDate || existing.published_at,
           id
         )
@@ -1495,11 +2121,20 @@ async function handleApiRoute(request, env, url, context) {
     }
 
     if (path === "/lectures" && method === "GET") {
-      const { results } = await db.prepare("SELECT * FROM lectures ORDER BY lecture_date ASC, id DESC").all();
-      return jsonResponse(results || [], 200, origin);
+      const actor = await getD1SessionUser(db, request).catch(() => null);
+      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
+      const { results } = privileged
+        ? await db.prepare("SELECT * FROM lectures ORDER BY lecture_date ASC, id DESC").all()
+        : await db.prepare(
+            "SELECT * FROM lectures WHERE LOWER(COALESCE(status, 'scheduled')) IN ('scheduled', 'published') ORDER BY lecture_date ASC, id DESC"
+          ).all();
+      return jsonResponse((results || []).map((row) => shapeLecture(row, privileged)), 200, origin);
     }
     if (path === "/lectures" && method === "POST") {
       const b = await request.json();
+      if (b.status && !["scheduled", "published", "cancelled", "draft"].includes(String(b.status).toLowerCase())) {
+        return jsonResponse({ error: "حالة المحاضرة غير صالحة." }, 400, origin);
+      }
       const res = await db
         .prepare("INSERT INTO lectures (title, mosque, lecture_date, lecture_time, notes, status) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(b.title, b.mosque || "", b.lecture_date || null, b.lecture_time || "", b.notes || "", b.status || "scheduled")
@@ -1512,6 +2147,9 @@ async function handleApiRoute(request, env, url, context) {
       const b = await request.json().catch(() => ({}));
       const current = await db.prepare("SELECT * FROM lectures WHERE id = ?").bind(id).first();
       if (!current) return jsonResponse({ error: "المحاضرة غير موجودة" }, 404, origin);
+      if (b.status && !["scheduled", "published", "cancelled", "draft"].includes(String(b.status).toLowerCase())) {
+        return jsonResponse({ error: "حالة المحاضرة غير صالحة." }, 400, origin);
+      }
       await db.prepare(`UPDATE lectures SET title = ?, mosque = ?, lecture_date = ?, lecture_time = ?, notes = ?, status = ? WHERE id = ?`)
         .bind(b.title ?? current.title, b.mosque ?? current.mosque, b.lecture_date ?? b.lectureDate ?? current.lecture_date,
           b.lecture_time ?? b.lectureTime ?? current.lecture_time, b.notes ?? current.notes, b.status ?? current.status, id).run();
@@ -1587,7 +2225,14 @@ async function handleApiRoute(request, env, url, context) {
       return jsonResponse({ ok: true }, 200, origin);
     }
     if (path === "/audit-logs" && method === "GET") {
-      const { results } = await db.prepare("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100").all();
+      const actor = await getD1SessionUser(db, request).catch(() => null);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      if (!["admin", "site_admin"].includes(String(actor.role || "").toLowerCase())) {
+        return jsonResponse({ error: "forbidden" }, 403, origin);
+      }
+      const { results } = await db.prepare(
+        "SELECT id, action, actor, details, created_at FROM audit_logs ORDER BY id DESC LIMIT 100"
+      ).all();
       return jsonResponse(results || [], 200, origin);
     }
   }
