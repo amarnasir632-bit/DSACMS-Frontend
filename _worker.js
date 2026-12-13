@@ -27,6 +27,108 @@ const PAGE_ALIASES = {
 
 const APP_RELEASE_MAX_BYTES = 95 * 1024 * 1024;
 
+/* ----------------------------------------------------------------------
+   نظام الصلاحيات والأدوار (RBAC قابل للتوسع) — الخادم هو المرجع
+   مفاتيح الصلاحيات ثابتة ومحدودة، والأدوار (مدمجة أو مخصصة) مجموعات منها
+   تُحفظ في جدول roles في D1 وتُزرع الأدوار الستة عند أول استعمال.
+   admin مالك بكل الصلاحيات دائماً ولا تُعدّل صلاحياته.
+   content.write   إنشاء/تعديل المواد والمحاضرات وقائمة المصحف (مسودات)
+   content.publish نشر المادة/المحاضرة أو تحويلها لمنشورة
+   ---------------------------------------------------------------------- */
+const ALL_PERMISSIONS = [
+  "users.manage",       // إدارة المستخدمين والدعوات والأدوار
+  "audit.view",         // سجل العمليات
+  "system.manage",      // إعدادات النظام (init/debug)
+  "content.write",      // إنشاء/تعديل المحتوى والمحاضرات
+  "content.publish",    // نشر المحتوى
+  "content.delete",     // حذف المحتوى نهائياً
+  "categories.write",   // التصنيفات
+  "questions.moderate", // إشراف الأسئلة (عرض/أرشفة/رفض/حذف)
+  "questions.answer",   // الإجابة كشيخ
+  "app_releases.manage",// إصدارات تطبيق خُطبة
+  "media.upload",       // رفع الملفات
+  "ai.analyze",         // تحليل الصوت بالذكاء الاصطناعي
+];
+const BUILTIN_ROLES = [
+  { key: "admin", label: "مدير النظام (المالك)", permissions: ALL_PERMISSIONS },
+  { key: "site_admin", label: "مدير الموقع", permissions: ["content.write", "content.publish", "content.delete",
+    "categories.write", "questions.moderate", "app_releases.manage", "media.upload", "ai.analyze"] },
+  { key: "manager", label: "مدير المحتوى", permissions: ["content.write", "content.publish", "media.upload", "ai.analyze"] },
+  { key: "app_developer", label: "مطور تطبيقي", permissions: ["app_releases.manage"] },
+  { key: "sheikh", label: "الشيخ", permissions: ["questions.answer"] },
+  { key: "viewer", label: "مشاهد فقط", permissions: [] },
+];
+const BUILTIN_ROLE_KEYS = BUILTIN_ROLES.map((r) => r.key);
+
+// توحيد كتابة الدور بحروف صغيرة في كل المقارنات، فتعمل حسابات SHEIKH القديمة كما هي
+function normalizeRole(role) {
+  return String(role || "").trim().toLowerCase();
+}
+function builtinPermissions(roleKey) {
+  return BUILTIN_ROLES.find((r) => r.key === normalizeRole(roleKey))?.permissions || [];
+}
+function hasPermission(actor, permission) {
+  if (!actor) return false;
+  if (normalizeRole(actor.role) === "admin") return true; // المالك دائماً بكل الصلاحيات
+  const perms = Array.isArray(actor.permissions) ? actor.permissions : builtinPermissions(actor.role);
+  return perms.includes(permission);
+}
+async function ensureRolesTable(db) {
+  const existing = await db.prepare("SELECT key FROM roles WHERE key = 'admin'").first().catch(() => null);
+  if (existing) return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS roles (
+    key TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    permissions TEXT NOT NULL DEFAULT '[]',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  )`).run();
+  for (const role of BUILTIN_ROLES) {
+    await db.prepare("INSERT OR IGNORE INTO roles (key, label, permissions, is_builtin) VALUES (?, ?, ?, 1)")
+      .bind(role.key, role.label, JSON.stringify(role.permissions)).run();
+  }
+}
+async function loadRole(db, roleKey) {
+  await ensureRolesTable(db);
+  const row = await db.prepare("SELECT key, label, permissions, is_builtin FROM roles WHERE key = ?")
+    .bind(normalizeRole(roleKey)).first();
+  if (!row) return null;
+  let permissions = [];
+  try { permissions = JSON.parse(row.permissions || "[]"); } catch (_) {}
+  return { key: row.key, label: row.label, is_builtin: Boolean(row.is_builtin),
+    permissions: Array.isArray(permissions) ? permissions.filter((x) => ALL_PERMISSIONS.includes(x)) : [] };
+}
+async function ensureUserPermissionsTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS user_permissions (
+    user_id INTEGER PRIMARY KEY,
+    granted TEXT NOT NULL DEFAULT '[]',
+    revoked TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT DEFAULT (datetime('now'))
+  )`).run();
+}
+async function loadUserOverrides(db, userId) {
+  await ensureUserPermissionsTable(db);
+  const row = await db.prepare("SELECT granted, revoked FROM user_permissions WHERE user_id = ?").bind(userId).first();
+  const parse = (v) => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a.filter((x) => ALL_PERMISSIONS.includes(x)) : []; } catch (_) { return []; } };
+  return { granted: parse(row?.granted), revoked: parse(row?.revoked) };
+}
+// الصلاحية الفعلية = صلاحيات الدور + المنح الفردي − السحب الفردي؛ admin بكل شيء دائماً
+async function effectivePermissions(db, user) {
+  const roleKey = normalizeRole(user.role);
+  if (roleKey === "admin") return [...ALL_PERMISSIONS];
+  const role = await loadRole(db, roleKey).catch(() => null);
+  const { granted, revoked } = await loadUserOverrides(db, user.id).catch(() => ({ granted: [], revoked: [] }));
+  return [...new Set([...(role?.permissions || []), ...granted])].filter((x) => !revoked.includes(x));
+}
+// عدد مديري النظام النشطين غير الحساب المستثنى؛ لحماية آخر admin من التنزيل/التعطيل/الحذف
+async function countOtherActiveAdmins(db, excludeId) {
+  const row = await db.prepare(
+    "SELECT COUNT(*) AS count FROM users WHERE LOWER(COALESCE(role, '')) = 'admin' AND status = 'active' AND id != ?"
+  ).bind(excludeId).first();
+  return Number(row?.count || 0);
+}
+
 async function ensureAppReleasesTable(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS app_releases (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -243,12 +345,14 @@ async function sha256Hex(text) {
 }
 
 function normalizeUsername(value) {
-  return String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+  return String(value || "").trim().toLowerCase();
 }
 
+// اسم المستخدم: رقم هاتف دولي، أو اسم بحروف إنجليزية يبدأ بحرف مع أرقام ونقطة وشرطة سفلية
 function isValidUsername(username) {
-  return /^[+0-9a-z._-]{3,40}$/.test(username);
+  return /^\+?\d{7,15}$/.test(username) || /^[a-z][a-z0-9._]{2,29}$/.test(username);
 }
+const USERNAME_HINT = "اسم المستخدم إما رقم هاتف بصيغة دولية مثل ‎+2499xxxxxxxx‎، أو اسم بحروف إنجليزية يبدأ بحرف (3–30 حرفاً) مع أرقام ونقطة وشرطة سفلية، دون مسافات.";
 
 function passwordPolicyOk(password) {
   return password.length >= 8 && /[A-Z\u0621-\u064a]/.test(password) && /[0-9]/.test(password);
@@ -588,11 +692,18 @@ async function getD1SessionUser(db, request) {
   const authorization = request.headers.get("Authorization") || "";
   const token = authorization.replace(/^Bearer\s+/i, "").trim();
   if (!token) return null;
-  return db.prepare(
+  const user = await db.prepare(
     `SELECT u.id, u.name, u.email, u.username, u.role, u.status, u.must_change_password
      FROM auth_sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'`
   ).bind(await sha256Hex(token), new Date().toISOString()).first();
+  if (!user) return null;
+  // صلاحيات الدور الحالية من جدول الأدوار، فتسري تعديلات الأدوار فوراً دون إعادة دخول
+  const role = await loadRole(db, user.role).catch(() => null);
+  user.role = normalizeRole(user.role);
+  user.roleLabel = role?.label || user.role;
+  user.permissions = await effectivePermissions(db, user);
+  return user;
 }
 
 function bytesToBase64Url(bytes) {
@@ -1069,7 +1180,7 @@ async function handleApiRoute(request, env, url, context) {
     if (!db) return jsonResponse({ error: "خدمة الإصدارات غير متاحة حالياً." }, 503, origin);
     const actor = await getD1SessionUser(db, request).catch(() => null);
     if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
-    if (!["admin", "site_admin", "app_developer"].includes(String(actor.role || "").toLowerCase())) {
+    if (!hasPermission(actor, "app_releases.manage")) {
       return jsonResponse({ error: "ليس لديك صلاحية إدارة إصدارات التطبيق." }, 403, origin);
     }
     await ensureAppReleasesTable(db);
@@ -1190,7 +1301,7 @@ async function handleApiRoute(request, env, url, context) {
     const secretOk = Boolean(migrationSecret && providedSecret &&
       timingSafeEqual(await sha256Hex(providedSecret), await sha256Hex(migrationSecret)));
     const actor = db ? await getD1SessionUser(db, request).catch(() => null) : null;
-    const adminOk = Boolean(actor && ["admin", "site_admin"].includes(String(actor.role || "").toLowerCase()));
+    const adminOk = hasPermission(actor, "system.manage");
     if (!secretOk && !adminOk) return jsonResponse({ error: "غير مصرح." }, 401, origin);
     if (!db) return jsonResponse({ error: "ربط قاعدة البيانات غير مهيأ." }, 503, origin);
     const migInfo = await ensureD1SchemaAndMigrate(db, env);
@@ -1201,7 +1312,8 @@ async function handleApiRoute(request, env, url, context) {
     try {
       if (!db) return jsonResponse({ ok: false, error: "خدمة الدخول غير متاحة حالياً." }, 503, origin);
       const sessionUser = await getD1SessionUser(db, request);
-      if (!sessionUser || !["admin", "site_admin", "manager"].includes(String(sessionUser.role).toLowerCase())) return jsonResponse({ ok: false, error: "يلزم تسجيل الدخول بحساب مدير لتحليل الصوت." }, 401, origin);
+      if (!sessionUser) return jsonResponse({ ok: false, error: "يلزم تسجيل الدخول لتحليل الصوت." }, 401, origin);
+      if (!hasPermission(sessionUser, "ai.analyze")) return jsonResponse({ ok: false, error: "ليس لديك صلاحية تحليل الصوت." }, 403, origin);
       const body = await request.json();
       const result = await analyzeAudioWithGemini(env, body, url.origin);
       return jsonResponse({ ok: true, ...result }, 200, origin);
@@ -1221,7 +1333,7 @@ async function handleApiRoute(request, env, url, context) {
     }
     const uploader = db ? await getD1SessionUser(db, request).catch(() => null) : null;
     if (!uploader) return jsonResponse({ error: "authentication is required" }, 401, origin);
-    if (!["admin", "site_admin", "manager"].includes(String(uploader.role || "").toLowerCase())) return jsonResponse({ error: "forbidden" }, 403, origin);
+    if (!hasPermission(uploader, "media.upload")) return jsonResponse({ error: "forbidden" }, 403, origin);
     const key = url.searchParams.get("key") || "";
     const keyMatch = key.match(/^media\/(audio|books)\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.([a-z0-9]+)$/i);
     if (!keyMatch || key.includes("..")) return jsonResponse({ error: "مسار التخزين غير صالح." }, 400, origin);
@@ -1268,7 +1380,7 @@ async function handleApiRoute(request, env, url, context) {
     });
     const actor = db ? await getD1SessionUser(db, sessionRequest).catch(() => null) : null;
     if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-    if (!["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase())) {
+    if (!hasPermission(actor, "media.upload")) {
       return jsonResponse({ error: "forbidden" }, 403, origin);
     }
     const archiveSize = Number(request.headers.get("Content-Length") || 0);
@@ -1348,7 +1460,7 @@ async function handleApiRoute(request, env, url, context) {
   if ((path === "/media-upload" || path === "/uploads/presigned-url") && method === "POST") {
     const actor = db ? await getD1SessionUser(db, request).catch(() => null) : null;
     if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-    if (!["admin", "site_admin", "manager"].includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+    if (!hasPermission(actor, "media.upload")) return jsonResponse({ error: "forbidden" }, 403, origin);
     const body = await request.json().catch(() => ({}));
       const rawName = String(body.filename || body.name || "file.mp3");
       const extMatch = rawName.match(/\.([a-zA-Z0-9]+)$/);
@@ -1407,7 +1519,7 @@ async function handleApiRoute(request, env, url, context) {
     if (path === "/debug-d1" && method === "GET") {
       const actor = await getD1SessionUser(db, request).catch(() => null);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (!(actor.role === "admin" || actor.role === "site_admin")) return jsonResponse({ error: "forbidden" }, 403, origin);
+      if (!hasPermission(actor, "system.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
       const [tables, categoryColumns, materialColumns, categoryCount, materialCount, categorySample, materialSample] = await Promise.all([
         db.prepare("PRAGMA table_list").all(),
         db.prepare("PRAGMA table_info(categories)").all(),
@@ -1506,7 +1618,7 @@ async function handleApiRoute(request, env, url, context) {
         const token = `d1_${crypto.randomUUID()}_${await sha256Hex(localUser.email + ":" + Date.now())}`;
         const tokenHash = await sha256Hex(token);
         const expiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
-        if (String(localUser.role || "").toLowerCase() === "sheikh") {
+        if (normalizeRole(localUser.role) === "sheikh") {
           const inserted = await db.prepare(
             `INSERT INTO auth_sessions (user_id, token_hash, expires_at)
              SELECT ?, ?, ? WHERE NOT EXISTS (
@@ -1523,7 +1635,14 @@ async function handleApiRoute(request, env, url, context) {
         return jsonResponse(
           {
             token,
-            user: { id: localUser.id, name: localUser.name, email: localUser.email, username: localUser.username, role: localUser.role || "admin", mustChangePassword: Boolean(localUser.must_change_password) },
+            user: await (async () => {
+              const roleKey = normalizeRole(localUser.role || "viewer");
+              const role = await loadRole(db, roleKey).catch(() => null);
+              return { id: localUser.id, name: localUser.name, email: localUser.email, username: localUser.username,
+                role: roleKey, roleLabel: role?.label || roleKey,
+                permissions: await effectivePermissions(db, localUser),
+                mustChangePassword: Boolean(localUser.must_change_password) };
+            })(),
           },
           200,
           origin
@@ -1531,6 +1650,13 @@ async function handleApiRoute(request, env, url, context) {
       }
       await recordFailure();
       return jsonResponse({ error: "اسم المستخدم أو كلمة المرور غير صحيحة" }, 401, origin);
+    }
+
+    if (path === "/auth/me" && method === "GET") {
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      return jsonResponse({ id: actor.id, name: actor.name, email: actor.email, username: actor.username,
+        role: actor.role, roleLabel: actor.roleLabel, permissions: actor.permissions }, 200, origin);
     }
 
     if (path === "/auth/change-password" && method === "POST") {
@@ -1580,7 +1706,7 @@ async function handleApiRoute(request, env, url, context) {
       const username = normalizeUsername(b.username);
       const password = String(b.password || "");
       if (!token || name.length < 2) return jsonResponse({ error: "الاسم ورابط الدعوة مطلوبان." }, 400, origin);
-      if (!isValidUsername(username)) return jsonResponse({ error: "اسم المستخدم يجب أن يكون رقم هاتف أو أحرفاً إنجليزية وأرقاماً بدون مسافات." }, 400, origin);
+      if (!isValidUsername(username)) return jsonResponse({ error: USERNAME_HINT }, 400, origin);
       if (!passwordPolicyOk(password)) return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
       const invite = await db.prepare("SELECT * FROM admin_invites WHERE token_hash = ?")
         .bind(await sha256Hex(token)).first();
@@ -1591,12 +1717,12 @@ async function handleApiRoute(request, env, url, context) {
         return jsonResponse({ error: "انتهت صلاحية رابط الدعوة. اطلب رابطاً جديداً من مدير الموقع." }, 410, origin);
       }
       if (invite.intended_username && invite.intended_username !== username) {
-        return jsonResponse({ error: "هذه الدعوة مخصصة لرقم هاتف آخر." }, 403, origin);
+        return jsonResponse({ error: "هذه الدعوة مقفولة على اسم مستخدم أو رقم هاتف محدد؛ أدخل الاسم نفسه الذي أرسله لك مدير الموقع." }, 403, origin);
       }
       const email = username.includes("@") ? username : `${username.replace(/^\+/, "")}@dsacms.local`;
       const existing = await db.prepare("SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?")
         .bind(username, email).first();
-      if (existing) return jsonResponse({ error: "اسم المستخدم أو رقم الهاتف مستخدم مسبقاً." }, 409, origin);
+      if (existing) return jsonResponse({ error: "اسم المستخدم هذا مستخدم مسبقاً؛ اختر اسماً آخر أو رقم هاتفك." }, 409, origin);
       const claim = await db.prepare(
         "UPDATE admin_invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL"
       ).bind(new Date().toISOString(), invite.id).run();
@@ -1618,11 +1744,82 @@ async function handleApiRoute(request, env, url, context) {
       }
     }
 
+    // إدارة الأدوار (مدمجة ومخصصة) — لمدير النظام فقط
+    const roleKeyPath = path.match(/^\/auth\/roles\/([a-z0-9_]+)$/)?.[1];
+    if (path === "/auth/roles" || roleKeyPath) {
+      await ensureRolesTable(db);
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
+      const cleanPermissions = (value) => Array.isArray(value)
+        ? [...new Set(value.filter((x) => ALL_PERMISSIONS.includes(x)))] : null;
+      if (path === "/auth/roles" && method === "GET") {
+        const { results } = await db.prepare("SELECT key, label, permissions, is_builtin FROM roles ORDER BY is_builtin DESC, label ASC").all();
+        const roles = [];
+        for (const row of results || []) {
+          let permissions = [];
+          try { permissions = JSON.parse(row.permissions || "[]"); } catch (_) {}
+          const assigned = await db.prepare("SELECT COUNT(*) AS count FROM users WHERE LOWER(COALESCE(role, '')) = ?").bind(row.key).first();
+          roles.push({ key: row.key, label: row.label, is_builtin: Boolean(row.is_builtin),
+            permissions: row.key === "admin" ? [...ALL_PERMISSIONS] : permissions,
+            assigned_users: Number(assigned?.count || 0) });
+        }
+        return jsonResponse({ roles, all_permissions: ALL_PERMISSIONS }, 200, origin);
+      }
+      if (path === "/auth/roles" && method === "POST") {
+        const b = await request.json().catch(() => ({}));
+        const label = String(b.label || "").trim().slice(0, 60);
+        const permissions = cleanPermissions(b.permissions);
+        if (label.length < 2) return jsonResponse({ error: "اكتب اسماً عربياً واضحاً للدور." }, 400, origin);
+        if (!permissions) return jsonResponse({ error: "اختر صلاحيات الدور." }, 400, origin);
+        if (permissions.includes("users.manage") && b.confirm_users_manage !== true) {
+          return jsonResponse({ error: "هذا الدور سيقدر على إدارة المستخدمين والدعوات والأدوار. أكّد المنح صراحة أولاً.", code: "CONFIRM_USERS_MANAGE" }, 400, origin);
+        }
+        const duplicate = await db.prepare("SELECT key FROM roles WHERE label = ?").bind(label).first();
+        if (duplicate) return jsonResponse({ error: "يوجد دور بهذا الاسم مسبقاً." }, 409, origin);
+        const key = `role_${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
+        await db.prepare("INSERT INTO roles (key, label, permissions, is_builtin) VALUES (?, ?, ?, 0)")
+          .bind(key, label, JSON.stringify(permissions)).run();
+        await writeAuditLog(db, request, "CREATE_ROLE", `${label} (${key})`);
+        return jsonResponse({ key, label, permissions, is_builtin: false, assigned_users: 0 }, 201, origin);
+      }
+      if (roleKeyPath && method === "PATCH") {
+        if (roleKeyPath === "admin") return jsonResponse({ error: "صلاحيات مدير النظام (المالك) ثابتة ولا تُعدّل." }, 403, origin);
+        const existing = await loadRole(db, roleKeyPath);
+        if (!existing) return jsonResponse({ error: "الدور غير موجود." }, 404, origin);
+        const b = await request.json().catch(() => ({}));
+        const label = b.label !== undefined ? String(b.label).trim().slice(0, 60) : existing.label;
+        const permissions = b.permissions !== undefined ? cleanPermissions(b.permissions) : existing.permissions;
+        if (label.length < 2) return jsonResponse({ error: "اكتب اسماً عربياً واضحاً للدور." }, 400, origin);
+        if (!permissions) return jsonResponse({ error: "اختر صلاحيات الدور." }, 400, origin);
+        if (permissions.includes("users.manage") && !existing.permissions.includes("users.manage") && b.confirm_users_manage !== true) {
+          return jsonResponse({ error: "هذا الدور سيقدر على إدارة المستخدمين والدعوات والأدوار. أكّد المنح صراحة أولاً.", code: "CONFIRM_USERS_MANAGE" }, 400, origin);
+        }
+        await db.prepare("UPDATE roles SET label = ?, permissions = ?, updated_at = datetime('now') WHERE key = ?")
+          .bind(label, JSON.stringify(permissions), roleKeyPath).run();
+        await writeAuditLog(db, request, "UPDATE_ROLE", `${label} (${roleKeyPath})`);
+        return jsonResponse({ key: roleKeyPath, label, permissions, is_builtin: existing.is_builtin }, 200, origin);
+      }
+      if (roleKeyPath && method === "DELETE") {
+        const existing = await loadRole(db, roleKeyPath);
+        if (!existing) return jsonResponse({ error: "الدور غير موجود." }, 404, origin);
+        if (existing.is_builtin) return jsonResponse({ error: "الأدوار المدمجة لا تُحذف؛ عدّل صلاحياتها إن احتجت." }, 403, origin);
+        const assigned = await db.prepare("SELECT COUNT(*) AS count FROM users WHERE LOWER(COALESCE(role, '')) = ?").bind(roleKeyPath).first();
+        if (Number(assigned?.count || 0) > 0) {
+          return jsonResponse({ error: `الدور مسند إلى ${assigned.count} مستخدم؛ انقلهم لدور آخر قبل الحذف.` }, 409, origin);
+        }
+        await db.prepare("DELETE FROM roles WHERE key = ?").bind(roleKeyPath).run();
+        await writeAuditLog(db, request, "DELETE_ROLE", `${existing.label} (${roleKeyPath})`);
+        return jsonResponse({ ok: true }, 200, origin);
+      }
+      return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
+    }
+
     if (path === "/auth/invites" && ["GET", "POST"].includes(method)) {
       await ensureAdminInvitesTable(db);
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (!["admin", "site_admin"].includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+      if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
       if (method === "GET") {
         const { results } = await db.prepare(
           "SELECT id, intended_username, expires_at, used_at, used_by_user_id, revoked_at, created_at FROM admin_invites ORDER BY id DESC LIMIT 20"
@@ -1632,7 +1829,7 @@ async function handleApiRoute(request, env, url, context) {
       const b = await request.json().catch(() => ({}));
       const intendedUsername = normalizeUsername(b.username);
       if (intendedUsername && !isValidUsername(intendedUsername)) {
-        return jsonResponse({ error: "رقم الهاتف أو اسم المستخدم غير صالح." }, 400, origin);
+        return jsonResponse({ error: `اسم القفل غير صالح. ${USERNAME_HINT}` }, 400, origin);
       }
       const token = randomInviteToken();
       const expiresAt = new Date(Date.now() + 48 * 3600000).toISOString();
@@ -1653,11 +1850,48 @@ async function handleApiRoute(request, env, url, context) {
       await ensureAdminInvitesTable(db);
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (!["admin", "site_admin"].includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+      if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
       await db.prepare("UPDATE admin_invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL")
         .bind(new Date().toISOString(), inviteId).run();
       await writeAuditLog(db, request, "REVOKE_INVITE", inviteId);
       return jsonResponse({ ok: true }, 200, origin);
+    }
+
+    // استثناءات صلاحيات حساب بعينه (منح/سحب فردي فوق الدور) — لمدير النظام فقط
+    const userPermsId = path.match(/^\/auth\/users\/(\d+)\/permissions$/)?.[1];
+    if (userPermsId && ["GET", "PUT"].includes(method)) {
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
+      if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
+      const target = await db.prepare("SELECT id, name, username, role, status FROM users WHERE id = ?").bind(userPermsId).first();
+      if (!target) return jsonResponse({ error: "المستخدم غير موجود" }, 404, origin);
+      const role = await loadRole(db, target.role);
+      if (method === "GET") {
+        const overrides = await loadUserOverrides(db, target.id);
+        return jsonResponse({ user: { ...target, role: normalizeRole(target.role), roleLabel: role?.label || target.role },
+          role_permissions: role?.permissions || [], granted: overrides.granted, revoked: overrides.revoked,
+          effective_permissions: await effectivePermissions(db, target), all_permissions: ALL_PERMISSIONS }, 200, origin);
+      }
+      if (normalizeRole(target.role) === "admin") {
+        return jsonResponse({ error: "صلاحيات حساب مدير النظام (المالك) ثابتة كاملة ولا تُعدّل ولا تُسحب." }, 403, origin);
+      }
+      const b = await request.json().catch(() => ({}));
+      const clean = (v) => Array.isArray(v) ? [...new Set(v.filter((x) => ALL_PERMISSIONS.includes(x)))] : null;
+      const granted = clean(b.granted);
+      const revoked = clean(b.revoked);
+      if (!granted || !revoked) return jsonResponse({ error: "أرسل قوائم المنح والسحب." }, 400, origin);
+      if (granted.some((x) => revoked.includes(x))) return jsonResponse({ error: "الصلاحية الواحدة لا تكون ممنوحة ومسحوبة معاً." }, 400, origin);
+      const before = await loadUserOverrides(db, target.id);
+      if (granted.includes("users.manage") && !before.granted.includes("users.manage") &&
+          !(role?.permissions || []).includes("users.manage") && b.confirm_users_manage !== true) {
+        return jsonResponse({ error: "ستمنح هذا الحساب إدارة المستخدمين والدعوات والأدوار. أكّد المنح صراحة أولاً.", code: "CONFIRM_USERS_MANAGE" }, 400, origin);
+      }
+      await ensureUserPermissionsTable(db);
+      await db.prepare(`INSERT INTO user_permissions (user_id, granted, revoked, updated_at) VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET granted = excluded.granted, revoked = excluded.revoked, updated_at = datetime('now')`)
+        .bind(target.id, JSON.stringify(granted), JSON.stringify(revoked)).run();
+      await writeAuditLog(db, request, "UPDATE_USER_PERMISSIONS", `${target.username}: +${granted.join(",")} -${revoked.join(",")}`);
+      return jsonResponse({ ok: true, granted, revoked, effective_permissions: await effectivePermissions(db, target) }, 200, origin);
     }
 
     const usersBasePath = path === "/auth/users" || path === "/users";
@@ -1665,18 +1899,22 @@ async function handleApiRoute(request, env, url, context) {
     if (usersBasePath || (userId && ["PUT", "PATCH", "DELETE"].includes(method))) {
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (!(["admin", "site_admin"].includes(actor.role))) return jsonResponse({ error: "forbidden" }, 403, origin);
+      if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "forbidden" }, 403, origin);
       if (method === "GET" && usersBasePath) {
-        const { results } = await db.prepare("SELECT id, name, email, username, role, status, created_at FROM users ORDER BY id ASC").all();
-        return jsonResponse(results || [], 200, origin);
+        await ensureUserPermissionsTable(db);
+        const { results } = await db.prepare(
+          `SELECT u.id, u.name, u.email, u.username, u.role, u.status, u.created_at,
+                  COALESCE(up.granted, '[]') AS granted_permissions, COALESCE(up.revoked, '[]') AS revoked_permissions
+           FROM users u LEFT JOIN user_permissions up ON up.user_id = u.id ORDER BY u.id ASC`).all();
+        return jsonResponse((results || []).map((u) => ({ ...u, role: normalizeRole(u.role) })), 200, origin);
       }
       if (method === "POST" && usersBasePath) {
         const b = await request.json().catch(() => ({}));
         const username = String(b.username || b.email || "").trim().toLowerCase();
         const password = String(b.password || "");
         const email = String(b.email || (username.includes("@") ? username : `${username}@dsacms.local`)).trim().toLowerCase();
-        const allowedRoles = ["admin", "site_admin", "manager", "SHEIKH", "sheikh", "viewer", "app_developer"];
-        if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
+        const newRole = b.role ? normalizeRole(b.role) : "manager";
+        if (!(await loadRole(db, newRole))) return jsonResponse({ error: "الدور المحدد غير موجود." }, 400, origin);
         if (!username || !passwordPolicyOk(password)) {
           return jsonResponse({ error: "كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم." }, 400, origin);
         }
@@ -1685,14 +1923,20 @@ async function handleApiRoute(request, env, url, context) {
         if (duplicate) return jsonResponse({ error: "اسم المستخدم أو البريد مستخدم مسبقاً" }, 409, origin);
         try {
           const result = await db.prepare("INSERT INTO users (name, email, username, password_hash, role, status) VALUES (?, ?, ?, ?, ?, 'active')")
-            .bind(String(b.name || username), email, username, await hashPassword(password), String(b.role || "manager")).run();
+            .bind(String(b.name || username), email, username, await hashPassword(password), newRole).run();
           const created = await db.prepare("SELECT id, name, email, username, role, status FROM users WHERE id = ?").bind(result.meta.last_row_id).first();
           await writeAuditLog(db, request, "CREATE_USER", username);
           return jsonResponse(created, 201, origin);
         } catch (_) { return jsonResponse({ error: "اسم المستخدم أو البريد مستخدم مسبقاً" }, 409, origin); }
       }
       if (userId && method === "DELETE") {
-        if (String(actor.id) === decodeURIComponent(userId)) return jsonResponse({ error: "لا يمكن حذف الحساب الحالي" }, 400, origin);
+        if (String(actor.id) === decodeURIComponent(userId)) return jsonResponse({ error: "لا يمكنك حذف حسابك الحالي." }, 403, origin);
+        const target = await db.prepare("SELECT id, role, status FROM users WHERE id = ?").bind(decodeURIComponent(userId)).first();
+        if (!target) return jsonResponse({ error: "المستخدم غير موجود" }, 404, origin);
+        if (normalizeRole(target.role) === "admin" && target.status === "active" &&
+            (await countOtherActiveAdmins(db, target.id)) === 0) {
+          return jsonResponse({ error: "لا يمكن حذف آخر مدير نظام نشط في الموقع." }, 403, origin);
+        }
         await db.prepare("DELETE FROM users WHERE id = ?").bind(decodeURIComponent(userId)).run();
         await db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(decodeURIComponent(userId)).run();
         await writeAuditLog(db, request, "DELETE_USER", userId);
@@ -1700,12 +1944,25 @@ async function handleApiRoute(request, env, url, context) {
       }
       if (userId && ["PUT", "PATCH"].includes(method)) {
         const b = await request.json().catch(() => ({}));
-        const allowedRoles = ["admin", "site_admin", "manager", "SHEIKH", "sheikh", "viewer", "app_developer"];
-        if (b.role && !allowedRoles.includes(String(b.role))) return jsonResponse({ error: "الدور المحدد غير صالح." }, 400, origin);
+        if (b.role && !(await loadRole(db, b.role))) return jsonResponse({ error: "الدور المحدد غير موجود." }, 400, origin);
+        if (b.status && !["active", "pending", "inactive"].includes(String(b.status))) return jsonResponse({ error: "حالة المستخدم غير صالحة." }, 400, origin);
         const existing = await db.prepare("SELECT * FROM users WHERE id = ?").bind(decodeURIComponent(userId)).first();
         if (!existing) return jsonResponse({ error: "المستخدم غير موجود" }, 404, origin);
-        if (existing.status === "pending" && b.status === "active" && (!b.role || b.role === "viewer")) {
+        const nextRole = b.role ? normalizeRole(b.role) : normalizeRole(existing.role);
+        const nextStatus = b.status ?? existing.status;
+        if (existing.status === "pending" && nextStatus === "active" && nextRole === "viewer") {
           return jsonResponse({ error: "حدد دور المستخدم قبل اعتماد طلب الانضمام." }, 400, origin);
+        }
+        // لا يغيّر المستخدم دور نفسه ولا يعطّل حسابه من إدارة المستخدمين
+        if (String(actor.id) === String(existing.id) &&
+            (nextRole !== normalizeRole(existing.role) || nextStatus !== existing.status)) {
+          return jsonResponse({ error: "لا يمكنك تغيير دور حسابك أو تعطيله بنفسك." }, 403, origin);
+        }
+        // حماية آخر مدير نظام نشط من التنزيل أو التعطيل
+        if (normalizeRole(existing.role) === "admin" && existing.status === "active" &&
+            (nextRole !== "admin" || nextStatus !== "active") &&
+            (await countOtherActiveAdmins(db, existing.id)) === 0) {
+          return jsonResponse({ error: "لا يمكن تنزيل أو تعطيل آخر مدير نظام نشط في الموقع." }, 403, origin);
         }
         const nextUsername = normalizeUsername(b.username ?? existing.username);
         const nextEmail = String(b.email ?? existing.email).trim().toLowerCase();
@@ -1717,8 +1974,8 @@ async function handleApiRoute(request, env, url, context) {
         }
         const passwordHash = b.password ? await hashPassword(String(b.password)) : existing.password_hash;
         await db.prepare("UPDATE users SET name = ?, email = ?, username = ?, role = ?, status = ?, password_hash = ? WHERE id = ?")
-          .bind(b.name ?? existing.name, nextEmail, nextUsername, b.role ?? existing.role, b.status ?? existing.status, passwordHash, existing.id).run();
-        if (b.password) await db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(existing.id).run();
+          .bind(b.name ?? existing.name, nextEmail, nextUsername, b.role ? nextRole : existing.role, nextStatus, passwordHash, existing.id).run();
+        if (b.password || nextRole !== normalizeRole(existing.role) || nextStatus !== existing.status) await db.prepare("DELETE FROM auth_sessions WHERE user_id = ?").bind(existing.id).run();
         const updated = await db.prepare("SELECT id, name, email, username, role, status FROM users WHERE id = ?").bind(existing.id).first();
         await writeAuditLog(db, request, "UPDATE_USER", userId);
         return jsonResponse(updated, 200, origin);
@@ -1728,9 +1985,11 @@ async function handleApiRoute(request, env, url, context) {
     if (path.startsWith("/questions/sheikh")) {
       const actor = await getD1SessionUser(db, request).catch(() => null);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (String(actor.role || "").toLowerCase() !== "sheikh") return jsonResponse({ error: "forbidden" }, 403, origin);
+      const canAnswerQuestions = hasPermission(actor, "questions.answer");
+      if (!canAnswerQuestions && !hasPermission(actor, "questions.moderate")) return jsonResponse({ error: "forbidden" }, 403, origin);
 
       if (path === "/questions/sheikh/push-token" && method === "POST") {
+        if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
         const token = String((await request.json().catch(() => ({}))).registration_token || "").trim();
         if (token.length < 20 || token.length > 4096 || /\s/.test(token)) return jsonResponse({ error: "رمز الجهاز غير صالح." }, 400, origin);
         await db.prepare(`INSERT INTO sheikh_push_devices (user_id, registration_token, updated_at) VALUES (?, ?, datetime('now'))
@@ -1739,11 +1998,13 @@ async function handleApiRoute(request, env, url, context) {
         return jsonResponse({ ok: true }, 200, origin);
       }
       if (path === "/questions/sheikh/push-token" && method === "DELETE") {
+        if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
         const token = String((await request.json().catch(() => ({}))).registration_token || "").trim();
         await db.prepare("DELETE FROM sheikh_push_devices WHERE user_id = ? AND registration_token = ?").bind(actor.id, token).run();
         return jsonResponse({ ok: true }, 200, origin);
       }
       if (path === "/questions/sheikh/test-notification" && method === "POST") {
+        if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
         const result = await sendQuestionPush(db, env, { id: "test" }, actor.id, true).catch((error) => {
           console.warn("FCM test failed", error?.message || "unknown error");
           return { registered: 0, accepted: 0, failures: ["service_account_or_oauth_error"] };
@@ -1752,6 +2013,7 @@ async function handleApiRoute(request, env, url, context) {
       }
       const audioUpload = path.match(/^\/questions\/sheikh\/(\d+)\/answer-audio$/);
       if (audioUpload && method === "PUT") {
+        if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
         const audioTypes = {
           mp3: ["audio/mpeg", "audio/mp3"], m4a: ["audio/mp4", "audio/x-m4a"],
           aac: ["audio/aac", "audio/x-aac"], wav: ["audio/wav", "audio/x-wav"],
@@ -1788,7 +2050,7 @@ async function handleApiRoute(request, env, url, context) {
         const { results = [] } = await db.prepare("SELECT id, asker_name, category, question, answer, answer_audio_url, status, created_at, answered_at FROM questions WHERE LOWER(status) = 'archived' ORDER BY id DESC LIMIT 200").all();
         return jsonResponse(results.map((row) => ({ ...row, id: String(row.id), question_text: row.question, answer_text: row.answer })), 200, origin);
       }
-      const questionPath = path.match(/^\/questions\/sheikh\/(\d+)(?:\/(answer|edit|archive|restore))?$/);
+      const questionPath = path.match(/^\/questions\/sheikh\/(\d+)(?:\/(answer|edit|archive|restore|reject|category))?$/);
       if (questionPath) {
         const [, id, action] = questionPath;
         if (method === "DELETE" && !action) {
@@ -1802,6 +2064,7 @@ async function handleApiRoute(request, env, url, context) {
           return jsonResponse({ ...row, id: String(row.id), question_text: row.question, answer_text: row.answer }, 200, origin);
         }
         if (method === "PATCH" && ["answer", "edit"].includes(action)) {
+          if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
           const body = await request.json().catch(() => ({}));
           const answer = String(body.answer_text ?? body.answer ?? "").trim();
           const hasAudioField = Object.prototype.hasOwnProperty.call(body, "answer_audio_url");
@@ -1822,6 +2085,19 @@ async function handleApiRoute(request, env, url, context) {
           await db.prepare("UPDATE questions SET answer = ?, answer_audio_url = ?, status = ?, answered_at = COALESCE(answered_at, datetime('now')) WHERE id = ?")
             .bind(answer, hasAudioField ? (audioUrl || null) : (current.answer_audio_url || null), status, id).run();
           return jsonResponse({ ok: true, id, status }, 200, origin);
+        }
+        if (method === "PATCH" && action === "reject") {
+          const result = await db.prepare("UPDATE questions SET status = 'rejected' WHERE id = ?").bind(id).run();
+          if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "السؤال غير موجود." }, 404, origin);
+          return jsonResponse({ ok: true, id, status: "rejected" }, 200, origin);
+        }
+        if (method === "PATCH" && action === "category") {
+          const body = await request.json().catch(() => ({}));
+          const category = String(body.category || "").trim().slice(0, 80);
+          if (!category) return jsonResponse({ error: "اختر تصنيف السؤال." }, 400, origin);
+          const result = await db.prepare("UPDATE questions SET category = ? WHERE id = ?").bind(category, id).run();
+          if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "السؤال غير موجود." }, 404, origin);
+          return jsonResponse({ ok: true, id, category }, 200, origin);
         }
         if (method === "PATCH" && ["archive", "restore"].includes(action)) {
           const current = await db.prepare("SELECT id, answer FROM questions WHERE id = ?").bind(id).first();
@@ -1844,10 +2120,12 @@ async function handleApiRoute(request, env, url, context) {
     if (protectedWrite) {
       const actor = await getD1SessionUser(db, request);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      const allowedRoles = path.startsWith("/materials") || path.startsWith("/lectures") || path.startsWith("/mushaf/playlist")
-        ? ["admin", "site_admin", "manager"]
-        : ["admin", "site_admin"];
-      if (!allowedRoles.includes(actor.role)) return jsonResponse({ error: "forbidden" }, 403, origin);
+      const requiredPermission =
+        path === "/categories" || path.startsWith("/categories/") ? "categories.write"
+        : path.startsWith("/questions/") ? "questions.moderate"
+        : method === "DELETE" && (path.startsWith("/materials/") || path.startsWith("/lectures/")) ? "content.delete"
+        : "content.write";
+      if (!hasPermission(actor, requiredPermission)) return jsonResponse({ error: "forbidden" }, 403, origin);
     }
 
     if (path === "/mushaf/playlist" && method === "GET") {
@@ -2045,7 +2323,7 @@ async function handleApiRoute(request, env, url, context) {
 
     if (path === "/materials" && method === "GET") {
       const actor = await getD1SessionUser(db, request).catch(() => null);
-      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
+      const privileged = hasPermission(actor, "content.write") || hasPermission(actor, "content.publish");
       const [matsRes, catsRes] = await Promise.all([
         privileged
           ? db.prepare("SELECT * FROM materials").all()
@@ -2067,7 +2345,7 @@ async function handleApiRoute(request, env, url, context) {
     if (path.startsWith("/materials/") && method === "GET") {
       const id = path.split("/")[2];
       const actor = await getD1SessionUser(db, request).catch(() => null);
-      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
+      const privileged = hasPermission(actor, "content.write") || hasPermission(actor, "content.publish");
       const r = await db.prepare("SELECT * FROM materials WHERE id = ?").bind(id).first();
       if (!r || (!privileged && String(r.status || "published").toLowerCase() !== "published")) {
         return jsonResponse({ error: "المادة غير موجودة" }, 404, origin);
@@ -2092,10 +2370,13 @@ async function handleApiRoute(request, env, url, context) {
       if (storageKey && !isPublicMediaKey(storageKey)) {
         return jsonResponse({ error: "مفتاح التخزين غير صالح." }, 400, origin);
       }
-      const materialStatus = String(b.status || "published").toLowerCase();
+      let materialStatus = String(b.status || "published").toLowerCase();
       if (!["published", "draft", "archived"].includes(materialStatus)) {
         return jsonResponse({ error: "حالة المادة غير صالحة." }, 400, origin);
       }
+      const creator = await getD1SessionUser(db, request).catch(() => null);
+      const forcedDraft = materialStatus === "published" && !hasPermission(creator, "content.publish");
+      if (forcedDraft) materialStatus = "draft";
       const cType = b.content_type || b.contentType || b.type || (audioUrl ? "audio" : docUrl ? "book" : "article");
       const res = await db
         .prepare(
@@ -2123,7 +2404,7 @@ async function handleApiRoute(request, env, url, context) {
         .run();
       const created = await db.prepare("SELECT * FROM materials WHERE id = ?").bind(res.meta.last_row_id).first();
       await writeAuditLog(db, request, "CREATE_MATERIAL", created?.title || b.title || "");
-      return jsonResponse(created, 201, origin);
+      return jsonResponse(forcedDraft ? { ...created, forced_draft: true } : created, 201, origin);
     }
     if (path.startsWith("/materials/") && (method === "PUT" || method === "PATCH")) {
       const id = path.split("/")[2];
@@ -2149,6 +2430,12 @@ async function handleApiRoute(request, env, url, context) {
       const materialStatus = String(b.status || existing.status || "published").toLowerCase();
       if (!["published", "draft", "archived"].includes(materialStatus)) {
         return jsonResponse({ error: "حالة المادة غير صالحة." }, 400, origin);
+      }
+      if (materialStatus === "published" && String(existing.status || "").toLowerCase() !== "published") {
+        const editor = await getD1SessionUser(db, request).catch(() => null);
+        if (!hasPermission(editor, "content.publish")) {
+          return jsonResponse({ error: "ليس لديك صلاحية نشر المحتوى؛ تبقى المادة مسودة حتى يعتمدها من يملك النشر." }, 403, origin);
+        }
       }
       const cType = b.content_type || b.contentType || b.type || existing.content_type || (audioUrl ? "audio" : "article");
 
@@ -2191,7 +2478,7 @@ async function handleApiRoute(request, env, url, context) {
 
     if (path === "/lectures" && method === "GET") {
       const actor = await getD1SessionUser(db, request).catch(() => null);
-      const privileged = Boolean(actor && ["admin", "site_admin", "manager"].includes(String(actor.role || "").toLowerCase()));
+      const privileged = hasPermission(actor, "content.write") || hasPermission(actor, "content.publish");
       const { results } = privileged
         ? await db.prepare("SELECT * FROM lectures ORDER BY lecture_date ASC, id DESC").all()
         : await db.prepare(
@@ -2204,12 +2491,16 @@ async function handleApiRoute(request, env, url, context) {
       if (b.status && !["scheduled", "published", "cancelled", "draft"].includes(String(b.status).toLowerCase())) {
         return jsonResponse({ error: "حالة المحاضرة غير صالحة." }, 400, origin);
       }
+      let lectureStatus = String(b.status || "scheduled").toLowerCase();
+      const creator = await getD1SessionUser(db, request).catch(() => null);
+      const forcedDraft = ["scheduled", "published"].includes(lectureStatus) && !hasPermission(creator, "content.publish");
+      if (forcedDraft) lectureStatus = "draft";
       const res = await db
         .prepare("INSERT INTO lectures (title, mosque, lecture_date, lecture_time, notes, status) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(b.title, b.mosque || "", b.lecture_date || null, b.lecture_time || "", b.notes || "", b.status || "scheduled")
+        .bind(b.title, b.mosque || "", b.lecture_date || null, b.lecture_time || "", b.notes || "", lectureStatus)
         .run();
       const created = await db.prepare("SELECT * FROM lectures WHERE id = ?").bind(res.meta.last_row_id).first();
-      return jsonResponse(created, 201, origin);
+      return jsonResponse(forcedDraft ? { ...created, forced_draft: true } : created, 201, origin);
     }
     if (path.startsWith("/lectures/") && ["PUT", "PATCH"].includes(method)) {
       const id = path.split("/")[2];
@@ -2218,6 +2509,14 @@ async function handleApiRoute(request, env, url, context) {
       if (!current) return jsonResponse({ error: "المحاضرة غير موجودة" }, 404, origin);
       if (b.status && !["scheduled", "published", "cancelled", "draft"].includes(String(b.status).toLowerCase())) {
         return jsonResponse({ error: "حالة المحاضرة غير صالحة." }, 400, origin);
+      }
+      const nextLectureStatus = String(b.status ?? current.status ?? "scheduled").toLowerCase();
+      if (["scheduled", "published"].includes(nextLectureStatus) &&
+          !["scheduled", "published"].includes(String(current.status || "").toLowerCase())) {
+        const editor = await getD1SessionUser(db, request).catch(() => null);
+        if (!hasPermission(editor, "content.publish")) {
+          return jsonResponse({ error: "ليس لديك صلاحية نشر المحاضرات؛ تبقى مسودة حتى يعتمدها من يملك النشر." }, 403, origin);
+        }
       }
       await db.prepare(`UPDATE lectures SET title = ?, mosque = ?, lecture_date = ?, lecture_time = ?, notes = ?, status = ? WHERE id = ?`)
         .bind(b.title ?? current.title, b.mosque ?? current.mosque, b.lecture_date ?? b.lectureDate ?? current.lecture_date,
@@ -2296,7 +2595,7 @@ async function handleApiRoute(request, env, url, context) {
     if (path === "/audit-logs" && method === "GET") {
       const actor = await getD1SessionUser(db, request).catch(() => null);
       if (!actor) return jsonResponse({ error: "authentication is required" }, 401, origin);
-      if (!["admin", "site_admin"].includes(String(actor.role || "").toLowerCase())) {
+      if (!hasPermission(actor, "audit.view")) {
         return jsonResponse({ error: "forbidden" }, 403, origin);
       }
       const { results } = await db.prepare(

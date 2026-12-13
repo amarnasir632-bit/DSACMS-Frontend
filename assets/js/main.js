@@ -785,6 +785,18 @@ async function loadRemoteUsers() {
   }
 }
 
+async function loadRemoteRoles() {
+  const data = await fetchApi("/auth/roles");
+  if (Array.isArray(data?.roles)) {
+    window.__dsacmsRoles = data.roles;
+    const select = $("#new-user-role");
+    if (select) {
+      select.innerHTML = data.roles.map((r) =>
+        `<option value="${escapeHTML(r.key)}">${escapeHTML(r.label)}</option>`).join("");
+    }
+  }
+  return window.__dsacmsRoles || [];
+}
 function loadUsers() {
   if (apiUsers.length) return apiUsers;
   const stored = store.read(STORE.users, null);
@@ -829,22 +841,68 @@ function formatAuditTime(iso) {
    3) إدارة الجلسات والأدوار (RBAC) – SEC-001 / SEC-002 / SEC-003
    ---------------------------------------------------------------------- */
 const ROLES = {
-  admin: { label: "مدير النظام", home: "pages/dashboard.html" },
+  admin: { label: "مدير النظام (المالك)", home: "pages/dashboard.html" },
   site_admin: { label: "مدير الموقع", home: "pages/dashboard.html" },
   manager: { label: "مدير المحتوى", home: "pages/dashboard.html" },
   app_developer: { label: "مطور تطبيقي", home: "admin/app-releases" },
-  SHEIKH: { label: "الشيخ", home: "pages/dashboard.html" },
-  viewer: { label: "مستخدم مباشر", home: "index.html" },
+  sheikh: { label: "الشيخ", home: "pages/dashboard.html" },
+  viewer: { label: "مشاهد فقط", home: "index.html" },
 };
+// مرآة الأدوار المدمجة لإظهار/إخفاء الأقسام فقط عند غياب صلاحيات الجلسة؛ الحسم في الخادم
+const ROLE_PERMISSIONS = {
+  admin: ["users.manage", "audit.view", "system.manage", "content.write", "content.publish", "content.delete",
+    "categories.write", "questions.moderate", "questions.answer", "app_releases.manage", "media.upload", "ai.analyze"],
+  site_admin: ["content.write", "content.publish", "content.delete", "categories.write",
+    "questions.moderate", "app_releases.manage", "media.upload", "ai.analyze"],
+  manager: ["content.write", "content.publish", "media.upload", "ai.analyze"],
+  app_developer: ["app_releases.manage"],
+  sheikh: ["questions.answer"],
+  viewer: [],
+};
+const PERMISSION_LABELS = {
+  "users.manage": "إدارة المستخدمين والدعوات والأدوار",
+  "audit.view": "سجل العمليات",
+  "system.manage": "إعدادات النظام",
+  "content.write": "إنشاء/تعديل المحتوى والمحاضرات",
+  "content.publish": "نشر المحتوى",
+  "content.delete": "حذف المحتوى نهائياً",
+  "categories.write": "التصنيفات",
+  "questions.moderate": "إشراف الأسئلة",
+  "questions.answer": "الإجابة كشيخ",
+  "app_releases.manage": "إصدارات تطبيق خُطبة",
+  "media.upload": "رفع الملفات",
+  "ai.analyze": "تحليل الصوت بالذكاء الاصطناعي",
+};
+const ALL_PERMISSIONS = Object.keys(PERMISSION_LABELS);
+function normalizeRole(role) {
+  return String(role || "").trim().toLowerCase();
+}
+function roleLabel(role, session) {
+  if (session && normalizeRole(session.role) === normalizeRole(role) && session.roleLabel) return session.roleLabel;
+  const known = (window.__dsacmsRoles || []).find((r) => r.key === normalizeRole(role));
+  return known?.label || ROLES[normalizeRole(role)]?.label || role || "";
+}
+function sessionPermissions(session) {
+  if (!session) return [];
+  if (normalizeRole(session.role) === "admin") return [...ALL_PERMISSIONS];
+  if (Array.isArray(session.permissions)) return session.permissions;
+  return ROLE_PERMISSIONS[normalizeRole(session.role)] || [];
+}
+function sessionHasPermission(session, permission) {
+  return sessionPermissions(session).includes(permission);
+}
 
 function getSession() {
   return store.read(STORE.session, null);
 }
 function setSession(user) {
   store.write(STORE.session, {
+    id: user.id,
     username: user.username,
     name: user.name,
-    role: user.role,
+    role: normalizeRole(user.role),
+    roleLabel: user.roleLabel || "",
+    permissions: Array.isArray(user.permissions) ? user.permissions : null,
     loginAt: new Date().toISOString(),
     token: user.token || null,
   });
@@ -873,7 +931,7 @@ async function performLogout() {
 }
 function requireRole(allowed) {
   const s = getSession();
-  return !!(s && allowed.includes(s.role));
+  return !!(s && allowed.map(normalizeRole).includes(normalizeRole(s.role)));
 }
 
 /** سياسة كلمات المرور القوية (SEC-005)
@@ -2393,11 +2451,15 @@ async function initQuestions() {
   });
 }
 
+const DASHBOARD_PERMISSIONS = ["users.manage", "audit.view", "content.write", "content.publish",
+  "categories.write", "questions.moderate", "questions.answer"];
 function hasValidDashboardSession(session) {
-  if (!session || typeof session !== "object") return false;
-  const validRoles = ["admin", "site_admin", "manager", "sheikh"];
-  const userRole = String(session.role || "").trim().toLowerCase();
-  return validRoles.includes(userRole);
+  if (!session || typeof session !== "object" || !session.token) return false;
+  return DASHBOARD_PERMISSIONS.some((perm) => sessionHasPermission(session, perm));
+}
+function isAppOnlySession(session) {
+  return Boolean(session?.token) && sessionHasPermission(session, "app_releases.manage") &&
+    !hasValidDashboardSession(session);
 }
 
 /* ======================================================================
@@ -2408,15 +2470,19 @@ function initLogin() {
   if (!form) return;
 
   const goToDashboard = (user = getSession()) => {
-    if (String(user?.role || "").toLowerCase() === "app_developer") {
+    if (isAppOnlySession(user)) {
       window.location.replace("/admin/app-releases");
+      return;
+    }
+    if (!hasValidDashboardSession(user)) {
+      window.location.replace("/index.html");
       return;
     }
     window.location.replace("/pages/dashboard?auth=1");
   };
 
   const currentSession = getSession();
-  if (String(currentSession?.role || "").toLowerCase() === "app_developer") {
+  if (isAppOnlySession(currentSession)) {
     goToDashboard(currentSession);
     return;
   } else if (hasValidDashboardSession(currentSession)) {
@@ -2686,6 +2752,7 @@ function confirmAction(title, desc, confirmLabel = "تأكيد", confirmClass = 
 }
 
 async function initSheikhQuestions() {
+  const canAnswer = sessionHasPermission(getSession(), "questions.answer");
   const pendingList = $("#pending-questions-list");
   const answeredList = $("#answered-questions-list");
   const questionCategories = ["عام", "العقيدة", "العبادات", "الأسرة", "المعاملات", "الآداب والسلوك", "أخرى"];
@@ -2756,6 +2823,15 @@ async function initSheikhQuestions() {
       ]);
       render(pending, pendingList, false);
       render(answered, answeredList, true);
+      if (!canAnswer) {
+        // إشراف فقط (مدير الموقع): إخفاء أدوات الإجابة والإبقاء على الرفض/الحذف/التصنيف
+        document.querySelectorAll(
+          '#panel-questions textarea, #panel-questions label[for^="answer-"], ' +
+          '#panel-questions [data-question-action="answer"], #panel-questions [data-question-action="edit"], ' +
+          '#panel-questions [data-question-action="pick-audio"], #panel-questions [data-question-action="record-audio"], ' +
+          '#panel-questions [data-question-action="clear-audio"]'
+        ).forEach((el) => { el.hidden = true; });
+      }
     } catch (error) {
       console.error("Unable to load Sheikh questions", error);
       if (pendingList) pendingList.innerHTML = '<p class="alert alert--error">تعذر تحميل الأسئلة.</p>';
@@ -2937,7 +3013,7 @@ async function initLecturesAdmin() {
           <td data-label="وقت الصلاة">${escapeHTML(lecturePrayerLabel(item.lecture_time))}</td>
           <td data-label="المحاضرة">${escapeHTML(item.title)}</td>
           <td data-label="المسجد">${escapeHTML(item.mosque)}</td>
-          <td data-label="إجراءات"><button class="btn btn--outline btn--sm" type="button" data-lecture-edit="${escapeHTML(item.id)}">تعديل</button> <button class="btn btn--danger btn--sm" type="button" data-lecture-delete="${escapeHTML(item.id)}">حذف</button></td>
+          <td data-label="إجراءات"><button class="btn btn--outline btn--sm" type="button" data-lecture-edit="${escapeHTML(item.id)}">تعديل</button>${sessionHasPermission(getSession(), "content.delete") ? ` <button class="btn btn--danger btn--sm" type="button" data-lecture-delete="${escapeHTML(item.id)}">حذف</button>` : ""}</td>
         </tr>`).join("") : `<tr><td colspan="5">لا توجد محاضرات مضافة.</td></tr>`;
   };
   form.addEventListener("submit", async (event) => {
@@ -2952,14 +3028,16 @@ async function initLecturesAdmin() {
     const save = $("#lecture-save");
     save.disabled = true;
     try {
-      await fetchApi(id ? `/lectures/${encodeURIComponent(id)}` : "/lectures", {
+      const savedLecture = await fetchApi(id ? `/lectures/${encodeURIComponent(id)}` : "/lectures", {
         method: id ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       status.hidden = false;
       status.dataset.state = "success";
-      status.textContent = id ? "تم تحديث المحاضرة." : "تمت إضافة المحاضرة.";
+      status.textContent = savedLecture?.forced_draft
+        ? "حُفظت المحاضرة مسودة؛ لن تظهر للزوار حتى يعتمدها من يملك صلاحية النشر."
+        : id ? "تم تحديث المحاضرة." : "تمت إضافة المحاضرة.";
       reset();
       await load();
     } catch (error) {
@@ -3327,8 +3405,20 @@ async function initMushafPlaylistAdmin() {
 }
 
 async function initDashboard() {
-  const session = getSession();
-  if (String(session?.role || "").toLowerCase() === "app_developer") {
+  let session = getSession();
+  if (!session?.token) {
+    clearSession();
+    window.location.replace("/pages/login?reason=auth");
+    return;
+  }
+  // تحديث الصلاحيات الفعلية من الخادم، فتظهر أقسام جديدة مُنحت للدور أو للحساب دون إعادة دخول
+  try {
+    const me = await fetchApi("/auth/me");
+    session = { ...session, id: me.id, name: me.name, username: me.username, role: me.role,
+      roleLabel: me.roleLabel, permissions: me.permissions };
+    store.write(STORE.session, session);
+  } catch (_) { /* نبقي جلسة الدخول إن تعذر التحديث */ }
+  if (isAppOnlySession(session)) {
     window.location.replace("/admin/app-releases");
     return;
   }
@@ -3340,12 +3430,19 @@ async function initDashboard() {
 
   if (!apiContents.length || !apiCategories.length) await loadRemoteData();
 
-  const userRole = String(session.role || "").toLowerCase();
-  const isAdmin = ["admin", "site_admin"].includes(userRole);
+  const userRole = normalizeRole(session.role);
+  const isAdmin = sessionHasPermission(session, "users.manage");
   const isSheikh = userRole === "sheikh";
+  const canWriteContent = sessionHasPermission(session, "content.write");
+  const canDeleteContent = sessionHasPermission(session, "content.delete");
+  const canWriteCategories = sessionHasPermission(session, "categories.write");
+  const canSeeQuestions = sessionHasPermission(session, "questions.answer") ||
+    sessionHasPermission(session, "questions.moderate");
+  const canAudit = sessionHasPermission(session, "audit.view");
 
   if (isAdmin) {
     try {
+      await loadRemoteRoles();
       await loadRemoteUsers();
     } catch (error) {
       console.error("Unable to load users from the server", error);
@@ -3357,35 +3454,45 @@ async function initDashboard() {
   const uname = $("#dash-user-name");
   const urole = $("#dash-user-role");
   if (uname) uname.textContent = session.name;
-  if (urole) {
-    const roleKey = String(session.role || "").toUpperCase();
-    const roleConfig = ROLES[session.role] || ROLES[roleKey];
-    urole.textContent = roleConfig ? roleConfig.label : session.role;
-  }
+  if (urole) urole.textContent = roleLabel(session.role, session);
 
-  // إخفاء نهايات الفئات المحمية (users/audit) لغير المديرين (RULE: Least Privilege)
+  // إخفاء الأقسام بحسب مصفوفة الصلاحيات (RULE: Least Privilege)؛ الخادم يفرضها أيضاً
   if (!isAdmin) {
     $$("[data-admin-only]").forEach((el) => {
       el.hidden = true;
       el.removeAttribute("aria-current");
     });
-    const pUsers = $("#panel-users");
-    const pAudit = $("#panel-audit");
-    if (pUsers) pUsers.remove();
-    if (pAudit) pAudit.remove();
+    $("#panel-users")?.remove();
+    $("#panel-roles")?.remove();
   }
-  if (!isSheikh) {
-    $$("[data-sheikh-only]").forEach((el) => { el.hidden = true; });
+  if (!canAudit) {
+    $$("[data-audit-only]").forEach((el) => { el.hidden = true; });
+    $("#panel-audit")?.remove();
+  }
+  if (!canSeeQuestions) {
+    $$("[data-questions-only]").forEach((el) => { el.hidden = true; });
     $("#panel-questions")?.remove();
-  }
-  if (isSheikh) {
+  } else {
     initSheikhQuestions();
   }
-  if (["admin", "site_admin", "manager"].includes(session.role)) {
+  if (!sessionHasPermission(session, "app_releases.manage")) {
+    $$("[data-app-releases-only]").forEach((el) => { el.hidden = true; });
+  }
+  if (!canWriteCategories) {
+    $$("[data-categories-only]").forEach((el) => { el.hidden = true; });
+    $("#panel-categories")?.remove();
+  }
+  if (!canWriteContent) {
+    $$("[data-content-only]").forEach((el) => { el.hidden = true; });
+    $("#panel-content")?.remove();
+    $("#panel-editor")?.remove();
+  }
+  if (canWriteContent) {
     initLecturesAdmin();
   } else {
     $$('[data-manager-only]').forEach((el) => { el.hidden = true; });
     $("#panel-lectures")?.remove();
+    $("#panel-mushaf-playlist")?.remove();
   }
 
   /* ---- التنقل بين الألواح (Tabs) ---- */
@@ -3404,7 +3511,7 @@ async function initDashboard() {
     t.addEventListener("click", () => switchTab(t.dataset.tab))
   );
 
-  await initMushafPlaylistAdmin();
+  if (canWriteContent) await initMushafPlaylistAdmin();
 
   /* ---- الدوال المساعدة ----
      إعادة رسم محتوى الجداول والإحصاءات */
@@ -3546,7 +3653,7 @@ async function initDashboard() {
             <td class="row-actions" data-label="إجراءات">
               <button type="button" class="btn btn--ghost btn--sm" data-action="edit" data-id="${escapeHTML(c.id)}">تعديل</button>
               <button type="button" class="btn ${toggleClass} btn--sm" data-action="status" data-id="${escapeHTML(c.id)}">${toggleLabel}</button>
-              <button type="button" class="btn btn--danger-outline btn--sm" data-action="delete" data-id="${escapeHTML(c.id)}">حذف</button>
+              ${canDeleteContent ? `<button type="button" class="btn btn--danger-outline btn--sm" data-action="delete" data-id="${escapeHTML(c.id)}">حذف</button>` : ""}
             </td>
           </tr>`;
       })
@@ -3580,7 +3687,7 @@ async function initDashboard() {
         openEditor(content);
       } else if (action === "status") {
         // التحقق من الصلاحية (RBAC)
-        if (!["admin", "site_admin", "manager", "SHEIKH"].includes(session.role)) {
+        if (!canWriteContent) {
           showToast("لا تملك صلاحية تعديل الحالة", "error");
           return;
         }
@@ -4393,13 +4500,16 @@ async function initDashboard() {
             <td data-label="الدور">
               <label class="visually-hidden" for="role-${escapeHTML(u.id)}">دور المستخدم</label>
               <select id="role-${escapeHTML(u.id)}" class="field" style="width:auto;" data-user-role data-id="${escapeHTML(u.id)}">
-                <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير النظام</option>
-                <option value="site_admin" ${u.role === "site_admin" ? "selected" : ""}>مدير الموقع</option>
-                <option value="manager" ${u.role === "manager" ? "selected" : ""}>Content Manager</option>
-                <option value="app_developer" ${u.role === "app_developer" ? "selected" : ""}>مطور تطبيقي</option>
-                <option value="SHEIKH" ${u.role === "SHEIKH" ? "selected" : ""}>الشيخ</option>
-                <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Viewer</option>
+                ${(window.__dsacmsRoles?.length ? window.__dsacmsRoles.map((r) => [r.key, r.label])
+                  : Object.entries(ROLES).map(([value, cfg]) => [value, cfg.label]))
+                  .map(([value, label]) =>
+                    `<option value="${escapeHTML(value)}" ${normalizeRole(u.role) === value ? "selected" : ""}>${escapeHTML(label)}</option>`).join("")}
               </select>
+              ${(() => { try {
+                  const g = JSON.parse(u.granted_permissions || "[]").length;
+                  const r = JSON.parse(u.revoked_permissions || "[]").length;
+                  return g + r ? `<span class="badge badge--draft" title="استثناءات صلاحيات فردية">استثناءات: +${g} / −${r}</span>` : "";
+                } catch (_) { return ""; } })()}
             </td>
             <td data-label="الحالة">
               <span class="badge ${u.status === "active" ? "badge--active" : "badge--inactive"}">
@@ -4410,6 +4520,7 @@ async function initDashboard() {
               ${u.status === "pending" ? `
               <button type="button" class="btn btn--primary btn--sm" data-user-approve data-id="${escapeHTML(u.id)}">موافقة بالدور المحدد</button>
               <button type="button" class="btn btn--danger-outline btn--sm" data-user-delete data-id="${escapeHTML(u.id)}">رفض الطلب</button>` : `
+              <button type="button" class="btn btn--outline btn--sm" data-user-permissions data-id="${escapeHTML(u.id)}">صلاحيات</button>
               <button type="button" class="btn btn--outline btn--sm" data-user-status data-id="${escapeHTML(u.id)}">
                 ${u.status === "active" ? "تعطيل" : "تفعيل"}
               </button>
@@ -4434,7 +4545,17 @@ async function initDashboard() {
           showToast("لا يمكن تغيير دورك الحالي أثناء الجلسة.", "error");
           return;
         }
-        const nextRole = sel.value === "site_admin" ? "admin" : sel.value;
+        const nextRole = normalizeRole(sel.value);
+        try {
+          const g = JSON.parse(u.granted_permissions || "[]").length;
+          const r = JSON.parse(u.revoked_permissions || "[]").length;
+          if (g + r > 0) {
+            const keep = await confirmAction("استثناءات صلاحيات قائمة",
+              `لهذا الحساب استثناءات فردية (+${g} / −${r}) ستبقى كما هي بعد تغيير الدور، ولن تُمسح تلقائياً. يمكنك مسحها من زر «صلاحيات». متابعة تغيير الدور؟`,
+              "متابعة", "btn--primary");
+            if (!keep) { sel.value = normalizeRole(u.role); return; }
+          }
+        } catch (_) {}
         try {
           const updated = await fetchApi(`/auth/users/${encodeURIComponent(u.id)}`, {
             method: "PATCH",
@@ -4449,7 +4570,7 @@ async function initDashboard() {
         }
         saveUsers(users);
         logAudit("UPDATE_USER_ROLE", u.username, "OK");
-        showToast(`تم تغيير دورِ المستخدم ${u.name} إلى ${ROLES[u.role].label}.`);
+        showToast(`تم تغيير دورِ المستخدم ${u.name} إلى ${roleLabel(u.role)}.`);
         renderUserTable();
       }
     });
@@ -4609,7 +4730,7 @@ async function initDashboard() {
         created = await fetchApi("/auth/users", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, username, password, role: role === "site_admin" ? "admin" : role }),
+          body: JSON.stringify({ name, username, password, role: normalizeRole(role) }),
         });
       } catch (error) {
         showToast("تعذر إنشاء الحساب على الخادم. تحقق من الاتصال أو من أن اسم المستخدم غير مكرر.", "error");
@@ -4666,6 +4787,179 @@ async function initDashboard() {
         $("#invite-link").select();
         showToast("انسخ الرابط يدوياً من الحقل.");
       }
+    });
+  }
+
+  /* ---- الأدوار المخصصة وصلاحيات الحسابات (Admin فقط) ---- */
+  const permissionCheckboxes = (name, selected) => ALL_PERMISSIONS.map((perm) => `
+    <label style="display:flex;gap:var(--space-2);align-items:center;">
+      <input type="checkbox" name="${name}" value="${perm}" ${selected.includes(perm) ? "checked" : ""}>
+      ${PERMISSION_LABELS[perm]}
+    </label>`).join("");
+  const confirmUsersManageIfNeeded = async (permissions, alreadyHad) => {
+    if (!permissions.includes("users.manage") || alreadyHad) return true;
+    return confirmAction("منح إدارة المستخدمين",
+      "هذه الصلاحية تتيح إدارة المستخدمين والدعوات والأدوار، وهي أخطر صلاحية بعد المالك. هل أنت متأكد من منحها؟",
+      "نعم، امنحها", "btn--danger");
+  };
+
+  async function renderRolesPanel() {
+    const list = $("#roles-list");
+    if (!list) return;
+    const roles = window.__dsacmsRoles || [];
+    list.innerHTML = roles.map((role) => `
+      <article class="qa-item" style="margin-block-end:var(--space-3);">
+        <h3>${escapeHTML(role.label)} ${role.is_builtin ? '<span class="badge badge--active">مدمج</span>' : '<span class="badge badge--draft">مخصص</span>'}
+          <span class="hint">(${role.assigned_users || 0} مستخدم)</span></h3>
+        ${role.key === "admin"
+          ? '<p class="hint">صلاحيات مدير النظام (المالك) كاملة وثابتة ولا تُعدّل.</p>'
+          : `<div data-role-permissions="${escapeHTML(role.key)}">${permissionCheckboxes(`role-perm-${role.key}`, role.permissions || [])}</div>
+             <div style="display:flex;gap:var(--space-2);margin-block-start:var(--space-2);flex-wrap:wrap;">
+               <button type="button" class="btn btn--primary btn--sm" data-role-save="${escapeHTML(role.key)}">حفظ صلاحيات الدور</button>
+               ${role.is_builtin ? "" : `<button type="button" class="btn btn--danger-outline btn--sm" data-role-delete="${escapeHTML(role.key)}">حذف الدور</button>`}
+             </div>`}
+      </article>`).join("");
+  }
+  if (isAdmin) {
+    const newRolePerms = $("#new-role-permissions");
+    if (newRolePerms) newRolePerms.innerHTML = permissionCheckboxes("new-role-perm", []);
+    renderRolesPanel();
+    $("#role-create-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const label = $("#new-role-label").value.trim();
+      const permissions = $$('input[name="new-role-perm"]:checked').map((el) => el.value);
+      if (!label) { showToast("اكتب اسم الدور.", "error"); return; }
+      if (!(await confirmUsersManageIfNeeded(permissions, false))) return;
+      try {
+        await fetchApi("/auth/roles", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label, permissions, confirm_users_manage: permissions.includes("users.manage") }),
+        });
+        await loadRemoteRoles();
+        renderRolesPanel();
+        renderUserTable();
+        e.target.reset();
+        if (newRolePerms) newRolePerms.innerHTML = permissionCheckboxes("new-role-perm", []);
+        showToast(`تم إنشاء دور «${label}» ويظهر الآن في قوائم إسناد المستخدمين.`);
+      } catch (error) {
+        showToast(error.detail || error.message || "تعذر إنشاء الدور.", "error");
+      }
+    });
+    $("#roles-list")?.addEventListener("click", async (e) => {
+      const saveBtn = e.target.closest("[data-role-save]");
+      const deleteBtn = e.target.closest("[data-role-delete]");
+      if (saveBtn) {
+        const key = saveBtn.dataset.roleSave;
+        const role = (window.__dsacmsRoles || []).find((r) => r.key === key);
+        const permissions = $$(`input[name="role-perm-${CSS.escape(key)}"]:checked`).map((el) => el.value);
+        if (!(await confirmUsersManageIfNeeded(permissions, (role?.permissions || []).includes("users.manage")))) return;
+        try {
+          await fetchApi(`/auth/roles/${encodeURIComponent(key)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ permissions, confirm_users_manage: permissions.includes("users.manage") }),
+          });
+          await loadRemoteRoles();
+          renderRolesPanel();
+          showToast("تم حفظ صلاحيات الدور وتسري فوراً على حساباته.");
+        } catch (error) {
+          showToast(error.detail || error.message || "تعذر حفظ صلاحيات الدور.", "error");
+        }
+      }
+      if (deleteBtn) {
+        const key = deleteBtn.dataset.roleDelete;
+        const role = (window.__dsacmsRoles || []).find((r) => r.key === key);
+        const ok = await confirmAction("حذف الدور", `حذف دور «${role?.label || key}» نهائياً؟`);
+        if (!ok) return;
+        try {
+          await fetchApi(`/auth/roles/${encodeURIComponent(key)}`, { method: "DELETE" });
+          await loadRemoteRoles();
+          renderRolesPanel();
+          renderUserTable();
+          showToast("تم حذف الدور.");
+        } catch (error) {
+          showToast(error.detail || error.message || "تعذر حذف الدور.", "error");
+        }
+      }
+    });
+  }
+
+  /* محرر استثناءات صلاحيات حساب بعينه */
+  async function openUserPermissionsEditor(userId) {
+    const editor = $("#user-permissions-editor");
+    if (!editor) return;
+    let data;
+    try {
+      data = await fetchApi(`/auth/users/${encodeURIComponent(userId)}/permissions`);
+    } catch (error) {
+      showToast(error.detail || error.message || "تعذر تحميل صلاحيات الحساب.", "error");
+      return;
+    }
+    const isAdminAccount = data.user.role === "admin";
+    editor.hidden = false;
+    editor.innerHTML = `
+      <h3>صلاحيات حساب «${escapeHTML(data.user.name)}» (${escapeHTML(data.user.username)}) — دور: ${escapeHTML(data.user.roleLabel)}</h3>
+      ${isAdminAccount
+        ? '<p class="hint">صلاحيات مدير النظام (المالك) كاملة وثابتة ولا تُعدّل ولا تُسحب.</p>'
+        : `<p class="hint">لكل صلاحية: «موروثة» تعني كما في الدور، «منح فردي» تضيفها لهذا الحساب فقط، «سحب فردي» تمنعها عنه فقط. الصلاحية الفعلية = الدور + المنح − السحب.</p>
+           <div>${ALL_PERMISSIONS.map((perm) => {
+             const inherited = data.role_permissions.includes(perm);
+             const state = data.granted.includes(perm) ? "grant" : data.revoked.includes(perm) ? "revoke" : "inherit";
+             return `<div style="display:flex;gap:var(--space-2);align-items:center;justify-content:space-between;flex-wrap:wrap;">
+               <span>${PERMISSION_LABELS[perm]} <span class="hint">(${inherited ? "موروثة: مفعّلة" : "موروثة: غير مفعّلة"})</span></span>
+               <select class="field" style="width:auto;" data-user-perm-state="${perm}" aria-label="حالة صلاحية ${PERMISSION_LABELS[perm]}">
+                 <option value="inherit" ${state === "inherit" ? "selected" : ""}>موروثة من الدور</option>
+                 <option value="grant" ${state === "grant" ? "selected" : ""}>منح فردي</option>
+                 <option value="revoke" ${state === "revoke" ? "selected" : ""}>سحب فردي</option>
+               </select>
+             </div>`;
+           }).join("")}</div>
+           <div style="display:flex;gap:var(--space-2);margin-block-start:var(--space-3);flex-wrap:wrap;">
+             <button type="button" class="btn btn--primary btn--sm" id="user-permissions-save">حفظ صلاحيات الحساب</button>
+             <button type="button" class="btn btn--outline btn--sm" id="user-permissions-clear">مسح كل الاستثناءات والعودة لصلاحيات الدور</button>
+             <button type="button" class="btn btn--ghost btn--sm" id="user-permissions-close">إغلاق</button>
+           </div>`}`;
+    editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("#user-permissions-close")?.addEventListener("click", () => { editor.hidden = true; });
+    const saveOverrides = async (granted, revoked) => {
+      if (!(await confirmUsersManageIfNeeded(granted, data.granted.includes("users.manage") ||
+          data.role_permissions.includes("users.manage")))) return false;
+      try {
+        await fetchApi(`/auth/users/${encodeURIComponent(userId)}/permissions`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ granted, revoked, confirm_users_manage: granted.includes("users.manage") }),
+        });
+        await loadRemoteUsers();
+        renderUserTable();
+        showToast("تم حفظ صلاحيات الحساب وتسري فوراً.");
+        await openUserPermissionsEditor(userId);
+        return true;
+      } catch (error) {
+        showToast(error.detail || error.message || "تعذر حفظ صلاحيات الحساب.", "error");
+        return false;
+      }
+    };
+    $("#user-permissions-save")?.addEventListener("click", async () => {
+      const granted = [];
+      const revoked = [];
+      $$("[data-user-perm-state]").forEach((sel) => {
+        if (sel.value === "grant") granted.push(sel.dataset.userPermState);
+        if (sel.value === "revoke") revoked.push(sel.dataset.userPermState);
+      });
+      await saveOverrides(granted, revoked);
+    });
+    $("#user-permissions-clear")?.addEventListener("click", async () => {
+      const ok = await confirmAction("مسح الاستثناءات",
+        "سيعود الحساب لصلاحيات دوره فقط وتُلغى كل المنح والسحب الفردي. متابعة؟", "مسح الكل", "btn--danger");
+      if (ok) await saveOverrides([], []);
+    });
+  }
+  if (usersTbody) {
+    usersTbody.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-user-permissions]");
+      if (btn) openUserPermissionsEditor(btn.dataset.id);
     });
   }
 
@@ -4796,8 +5090,7 @@ function formatReleaseDate(value) {
 async function initAppReleaseAdmin() {
   initPageThemeToggle();
   const session = getSession();
-  const role = String(session?.role || "").toLowerCase();
-  if (!session?.token || !["admin", "site_admin", "app_developer"].includes(role)) {
+  if (!session?.token || !sessionHasPermission(session, "app_releases.manage")) {
     window.location.replace("/pages/login?reason=app-release");
     return;
   }
@@ -4927,7 +5220,7 @@ async function initAppReleaseAdmin() {
    ---------------------------------------------------------------------- */
 const bootstrap = async () => {
   try {
-    if (PAGE === "dashboard" && String(getSession()?.role || "").toLowerCase() === "app_developer") {
+    if (PAGE === "dashboard" && isAppOnlySession(getSession())) {
       window.location.replace("/admin/app-releases");
       return;
     }

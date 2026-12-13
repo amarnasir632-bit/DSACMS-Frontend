@@ -28,8 +28,9 @@
           <input type="text" id="invite-name" class="field" autocomplete="name" required maxlength="80" aria-required="true">
         </div>
         <div class="form-group">
-          <label for="invite-username">رقم الهاتف (سيكون اسم المستخدم) <span class="req" aria-label="مطلوب">*</span></label>
-          <input type="tel" id="invite-username" class="field" autocomplete="username" required maxlength="40" dir="ltr" aria-required="true" placeholder="+249xxxxxxxxx">
+          <label for="invite-username">اسم المستخدم — رقم هاتفك أو اسم بحروف <span class="req" aria-label="مطلوب">*</span></label>
+          <input type="text" id="invite-username" class="field" autocomplete="username" required maxlength="40" dir="ltr" aria-required="true" placeholder="+249xxxxxxxxx أو bakri.hafiz" aria-describedby="invite-username-hint">
+          <p class="hint" id="invite-username-hint">اختر ما ستسجل به الدخول لاحقاً: رقم هاتفك بصيغة دولية، أو اسماً بحروف إنجليزية يبدأ بحرف (3–30 حرفاً) مع أرقام ونقطة وشرطة سفلية، دون مسافات.</p>
         </div>
         <div class="form-group">
           <label for="invite-password">كلمة المرور <span class="req" aria-label="مطلوب">*</span></label>
@@ -76,6 +77,8 @@
           if (result.data.intendedUsername) {
             usernameInput.value = result.data.intendedUsername;
             usernameInput.readOnly = true;
+            document.getElementById("invite-username-hint").textContent =
+              "هذه الدعوة مقفولة على اسم المستخدم هذا؛ ستسجل به الدخول بعد الاعتماد.";
           }
           statusEl.hidden = true;
           form.hidden = false;
@@ -91,7 +94,7 @@
         var username = usernameInput.value.trim();
         var password = document.getElementById("invite-password").value;
         var confirm = document.getElementById("invite-password-confirm").value;
-        if (!name || !username) { showError("الاسم ورقم الهاتف مطلوبان."); return; }
+        if (!name || !username) { showError("الاسم واسم المستخدم مطلوبان."); return; }
         if (password.length < 8 || !/[A-Z\u0621-\u064a]/.test(password) || !/[0-9]/.test(password)) {
           showError("كلمة المرور يجب ألا تقل عن 8 أحرف وتحتوي على حرف كبير ورقم.");
           return;
@@ -114,7 +117,7 @@
             }
             form.hidden = true;
             statusEl.hidden = false;
-            statusEl.textContent = "تم إرسال طلبك بنجاح. حسابك الآن بانتظار موافقة مدير الموقع وتحديد دورك، وبعد الاعتماد يمكنك تسجيل الدخول برقم هاتفك وكلمة المرور التي اخترتها.";
+            statusEl.textContent = "تم إرسال طلبك بنجاح. حسابك الآن بانتظار موافقة مدير الموقع وتحديد دورك، وبعد الاعتماد يمكنك تسجيل الدخول باسم المستخدم الذي اخترته وكلمة المرور التي اخترتها.";
           })
           .catch(function () {
             showError("تعذر الاتصال بالخادم. تحقق من الاتصال وحاول مرة أخرى.");
