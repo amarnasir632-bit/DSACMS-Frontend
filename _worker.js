@@ -740,7 +740,7 @@ async function getFirebaseAccessToken(account) {
   return result.access_token;
 }
 
-async function sendQuestionPush(db, env, question, userId = null, isTest = false) {
+async function sendQuestionPush(db, env, question, userId = null, isTest = false, custom = null) {
   if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) return { registered: 0, accepted: 0, failures: ["service_account_missing"] };
   const account = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
   if (!account.project_id || !account.client_email || !account.private_key) throw new Error("Firebase service account configuration is incomplete");
@@ -757,10 +757,13 @@ async function sendQuestionPush(db, env, question, userId = null, isTest = false
         headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
         body: JSON.stringify({ message: {
           token,
-          notification: isTest
+          notification: custom
+            ? { title: custom.title, body: custom.body }
+            : isTest
             ? { title: "اختبار إشعارات التطبيق", body: "إشعارات الأسئلة تعمل على هذا الجهاز." }
             : { title: "سؤال عام جديد", body: "وصل سؤال جديد للشيخ." },
-          data: isTest ? { test: "true" } : { question_id: String(question.id) },
+          data: custom ? { type: "sheikh_reminder", pending_count: String(custom.pendingCount || 0) }
+            : isTest ? { test: "true" } : { question_id: String(question.id) },
           android: { priority: "high", notification: { channel_id: "contact_requests" } },
         } }),
       });
@@ -2142,6 +2145,27 @@ async function handleApiRoute(request, env, url, context) {
       const canAnswerQuestions = hasPermission(actor, "questions.answer");
       if (!canAnswerQuestions && !hasPermission(actor, "questions.moderate")) return jsonResponse({ error: "forbidden" }, 403, origin);
 
+
+      if (path === "/questions/sheikh/remind" && method === "POST") {
+        if (!hasPermission(actor, "users.manage")) return jsonResponse({ error: "تذكير الشيخ متاح لمدير النظام فقط." }, 403, origin);
+        const pendingRow = await db.prepare("SELECT COUNT(*) AS total FROM questions WHERE LOWER(status) = 'pending'").first();
+        const pendingCount = Number(pendingRow?.total || 0);
+        if (!pendingCount) return jsonResponse({ ok: false, error: "لا توجد أسئلة معلقة حالياً، فلا حاجة للتذكير." }, 400, origin);
+        const last = await db.prepare(
+          "SELECT created_at FROM audit_logs WHERE action = 'SHEIKH_REMINDER' AND created_at > datetime('now', '-1 hour') ORDER BY id DESC LIMIT 1"
+        ).first().catch(() => null);
+        if (last) return jsonResponse({ ok: false, error: "أُرسل تذكير خلال الساعة الماضية. انتظر قليلاً قبل إرسال تذكير آخر." }, 429, origin);
+        const result = await sendQuestionPush(db, env, { id: "reminder" }, null, false, {
+          title: "تذكير بالأسئلة",
+          body: pendingCount === 1 ? "لديك سؤال واحد بانتظار الإجابة." : `لديك ${pendingCount} أسئلة بانتظار الإجابة.`,
+          pendingCount,
+        }).catch((error) => {
+          console.warn("Sheikh reminder push failed", error?.message || "unknown error");
+          return { registered: 0, accepted: 0, failures: ["service_account_or_oauth_error"] };
+        });
+        await writeAuditLog(db, request, "SHEIKH_REMINDER", `pending=${pendingCount} registered=${result.registered} accepted=${result.accepted}`).catch(() => {});
+        return jsonResponse({ ok: result.accepted > 0, pendingCount, ...result }, 200, origin);
+      }
       if (path === "/questions/sheikh/push-token" && method === "POST") {
         if (!canAnswerQuestions) return jsonResponse({ error: "forbidden" }, 403, origin);
         const token = String((await request.json().catch(() => ({}))).registration_token || "").trim();

@@ -144,7 +144,9 @@
             <div class="qa-admin-tabs">
               <button type="button" class="btn btn--primary btn--sm" data-question-tab="pending" aria-pressed="true">معلقة <span class="dash-count" data-pending-count hidden>0</span></button>
               <button type="button" class="btn btn--outline btn--sm" data-question-tab="answered" aria-pressed="false">الأرشيف</button>
+              <button type="button" class="btn btn--outline btn--sm" id="sheikh-remind-btn" hidden>🔔 تذكير الشيخ</button>
             </div>
+            <p class="hint" id="sheikh-remind-status" role="status" hidden></p>
             <div id="pending-questions-list" class="qa-list"></div>
             <div id="answered-questions-list" class="qa-list" hidden></div>
           </section>

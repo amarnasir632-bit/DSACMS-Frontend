@@ -2796,6 +2796,24 @@ function confirmAction(title, desc, confirmLabel = "تأكيد", confirmClass = 
 async function initSheikhQuestions() {
   const canAnswer = sessionHasPermission(getSession(), "questions.answer");
   const pendingList = $("#pending-questions-list");
+  const remindBtn = $("#sheikh-remind-btn");
+  if (remindBtn && sessionHasPermission(getSession(), "users.manage")) {
+    remindBtn.hidden = false;
+    remindBtn.addEventListener("click", async () => {
+      const status = $("#sheikh-remind-status");
+      remindBtn.disabled = true;
+      if (status) { status.hidden = false; status.textContent = "جارٍ إرسال التذكير…"; }
+      try {
+        const result = await fetchApi("/questions/sheikh/remind", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (status) status.textContent = result.accepted > 0
+          ? `وصل التذكير إلى جهاز الشيخ (${result.pendingCount} سؤال معلق).`
+          : "لم يصل التذكير: لا يوجد جهاز مسجل للشيخ أو خدمة الإشعارات غير مهيأة.";
+      } catch (error) {
+        if (status) status.textContent = error.detail || "تعذر إرسال التذكير.";
+      } finally { remindBtn.disabled = false; }
+    });
+  }
+
   const answeredList = $("#answered-questions-list");
   const questionCategories = ["عام", "العقيدة", "العبادات", "الأسرة", "المعاملات", "الآداب والسلوك", "أخرى"];
   const questionAudioFiles = new Map();
