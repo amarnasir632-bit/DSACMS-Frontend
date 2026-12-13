@@ -9,7 +9,7 @@
   <meta name="description" content="لوحة إدارة المحتوى والتصنيفات والمستخدمين وسجل العمليات في نظام DSACMS.">
   <meta name="robots" content="noindex, nofollow">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-ux">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-skeleton-font">
   <link rel="icon" type="image/png" href="../assets/images/logo.png">
 </head>
 
@@ -52,7 +52,7 @@
     </div>
   </header>
 
-  <main id="main" class="site-main">
+  <main id="main" class="site-main" aria-busy="true">
     <div class="container">
 
       <!-- ترويسة اللوحة -->
@@ -73,7 +73,27 @@
         </div>
       </header>
 
-      <div class="dash-loading-card" id="dash-loading" role="status" aria-live="polite"><span class="dash-spinner" aria-hidden="true"></span> جارٍ تجهيز لوحة الإدارة حسب صلاحياتك…</div>
+      <div class="dash-skeleton" id="dash-loading" role="status" aria-live="polite" aria-label="جارٍ تجهيز لوحة الإدارة">
+        <span class="visually-hidden">جارٍ تجهيز لوحة الإدارة حسب صلاحياتك…</span>
+        <div class="dash-skeleton__attention" aria-hidden="true">
+          <span class="dash-skeleton__line dash-skeleton__line--title"></span>
+          <span class="dash-skeleton__row"></span>
+          <span class="dash-skeleton__row"></span>
+        </div>
+        <div class="dash-skeleton__shortcuts" aria-hidden="true">
+          <span></span><span></span>
+        </div>
+        <div class="dash-skeleton__stats" aria-hidden="true">
+          <span><i></i><b></b></span><span><i></i><b></b></span>
+          <span><i></i><b></b></span><span><i></i><b></b></span>
+        </div>
+        <div class="dash-skeleton__list" aria-hidden="true">
+          <span class="dash-skeleton__line dash-skeleton__line--title"></span>
+          <span class="dash-skeleton__row"></span>
+          <span class="dash-skeleton__row"></span>
+          <span class="dash-skeleton__row"></span>
+        </div>
+      </div>
       <div class="dash-layout">
 
         <!-- التنقل الداخلي للوحة -->
@@ -310,9 +330,9 @@
               </div>
 
               <details class="advanced-options"><summary>خيارات متقدمة</summary><div class="form-group">
-                <label for="cf-archive-url">رابط النسخة الاحتياطية (أرشيف الإنترنت - SRS 23.2)</label>
+                <label for="cf-archive-url">رابط النسخة الاحتياطية (اختياري)</label>
                 <input type="url" id="cf-archive-url" name="archiveUrl" class="field" maxlength="2000" placeholder="https://archive.org/download/.../media.mp3" inputmode="url" aria-describedby="cf-archive-hint">
-                <p class="hint" id="cf-archive-hint">يُرفع الملف أولاً إلى Cloudflare R2. إذا تعذر R2، يحاول النظام حفظ الملفات حتى 90 ميغابايت في أرشيف الإنترنت ويضع رابط الأرشيف هنا تلقائيًا.</p>
+                <p class="hint" id="cf-archive-hint">إذا تعذر الرفع الأساسي، يحاول النظام حفظ الملفات حتى 90 ميغابايت في أرشيف الإنترنت ويضع الرابط الاحتياطي هنا تلقائياً.</p>
               </div>
               <div class="editor-step__actions">
                 <button type="button" class="btn btn--outline" data-step-prev="2">السابق</button>
@@ -590,6 +610,6 @@
   </footer>
 
   <!-- التذييل -->
-  <script type="module" src="../assets/js/main.js?v=20261213-admin-ux" defer></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-admin-skeleton-font" defer></script>
 </body>
 </html>

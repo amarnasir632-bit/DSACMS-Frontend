@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#14253e">
   <title>إدارة إصدار تطبيق خُطبة</title>
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-ux">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-skeleton-font">
   <link rel="icon" type="image/png" href="../assets/images/khutba-icon-navy-512.png">
 </head>
 <body data-page="app-release-admin" data-base="../" class="admin-page">
@@ -33,7 +33,15 @@
     <p id="app-release-notice" class="app-release-notice" role="status" hidden></p>
     <section class="app-release-admin-card" aria-labelledby="app-release-current-title">
       <h2 id="app-release-current-title">الإصدار الحالي</h2>
-      <div id="app-release-current" aria-live="polite"><p>جارٍ تحميل بيانات الإصدار…</p></div>
+      <div id="app-release-current" aria-live="polite" aria-busy="true">
+        <div class="app-release-skeleton" role="status" aria-label="جارٍ تحميل بيانات الإصدار">
+          <span class="visually-hidden">جارٍ تحميل بيانات الإصدار…</span>
+          <span aria-hidden="true"><i></i><b></b></span>
+          <span aria-hidden="true"><i></i><b></b></span>
+          <span aria-hidden="true"><i></i><b></b></span>
+          <span aria-hidden="true"><i></i><b></b></span>
+        </div>
+      </div>
       <form id="app-release-status-form" class="app-release-status-form">
         <div class="form-group">
           <label for="app-release-status">حالة التطبيق</label>
@@ -81,6 +89,6 @@
     </section>
     <p class="app-release-public-link"><a href="../khutba">معاينة صفحة تطبيق خُطبة العامة</a></p>
   </main>
-  <script type="module" src="../assets/js/main.js?v=20261213-admin-ux"></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-admin-skeleton-font"></script>
 </body>
 </html>

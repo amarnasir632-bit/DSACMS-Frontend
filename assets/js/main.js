@@ -1402,7 +1402,7 @@ function initShared() {
     }
   };
   backToTopBtn.addEventListener("click", () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ left: 0, top: 0, behavior: "instant" }); document.documentElement.scrollLeft = 0; document.body.scrollLeft = 0;
   });
   window.addEventListener("scroll", updateBackToTop, { passive: true });
   updateBackToTop();
@@ -1539,7 +1539,7 @@ function initShared() {
   // زر تسجيل الخروج في الواجهة للجلسات النشطة (FR-022)
   if (session && PAGE !== "login") {
     const navUl = $(".site-nav ul");
-    if (navUl && !navUl.querySelector('[data-action="logout"]')) {
+    if (navUl && !document.querySelector('[data-action="logout"]')) {
       const li = document.createElement("li");
       const accountLink = document.createElement("a");
       accountLink.href = BASE + "pages/account.html";
@@ -2354,7 +2354,7 @@ function renderPublicQuestions(items) {
     list.innerHTML = visible.length
       ? visible.map((item) => `
         <article class="qa-item" id="question-${escapeHTML(item.id)}">
-          <div class="qa-item-meta"><span class="qa-category">${escapeHTML(item.category || "عام")}</span><span>${escapeHTML(item.asker_name || "بدون اسم")}</span></div>
+          <div class="qa-item-meta"><span class="qa-category">${escapeHTML(item.category || "عام")}</span><span>${escapeHTML(item.asker_name || "بدون اسم")}</span>${(item.created_at || item.createdAt || item.submitted_at) ? `<time>${escapeHTML(formatDate(item.created_at || item.createdAt || item.submitted_at))}</time>` : ""}</div>
           <h3>${escapeHTML(item.question_text || "السؤال")}</h3>
           <div class="qa-answer"><strong>الإجابة:</strong><br>${escapeHTML(item.answer_text || "")}</div>
           ${item.answer_audio_url ? `<div class="qa-answer-audio"><span class="qa-answer-audio__label">استمع إلى الإجابة الصوتية</span><audio class="qa-answer-audio__player" controls playsinline preload="metadata" src="${escapeHTML(item.answer_audio_url)}" aria-label="تشغيل الإجابة الصوتية"></audio></div>` : ""}
@@ -2644,6 +2644,26 @@ function initLogin() {
 }
 
 function initAccount() {
+  const accountSession = getSession();
+  if (accountSession) {
+    const identity = $("#account-identity");
+    if (identity) {
+      $("#account-name").textContent = accountSession.name || accountSession.username || "حسابي";
+      $("#account-role").textContent = roleLabel(accountSession.role, accountSession);
+      identity.hidden = false;
+    }
+  }
+  document.querySelectorAll("[data-password-toggle]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = document.getElementById(button.dataset.passwordToggle);
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      button.textContent = show ? "إخفاء" : "إظهار";
+      button.setAttribute("aria-label", show ? "إخفاء كلمة المرور" : "إظهار كلمة المرور");
+      input.focus();
+    });
+  });
   if (!getSession()) {
     window.location.replace("/pages/login?reason=auth");
     return;
@@ -2793,7 +2813,7 @@ async function initSheikhQuestions() {
     xhr.setRequestHeader("Authorization", `Bearer ${session.token}`);
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) status.textContent = `جارٍ رفع الصوت إلى Cloudflare R2… ${Math.round(event.loaded / event.total * 100)}٪`;
+      if (event.lengthComputable) status.textContent = `جارٍ رفع الصوت… ${Math.round(event.loaded / event.total * 100)}٪`;
     });
     xhr.upload.addEventListener("load", () => { status.textContent = "اكتمل نقل الصوت؛ جارٍ حفظ الإجابة…"; });
     xhr.addEventListener("load", () => {
@@ -2830,7 +2850,7 @@ async function initSheikhQuestions() {
             <button type="button" class="btn btn--outline btn--sm" data-question-action="record-audio" data-question-id="${escapeHTML(item.id)}">تسجيل إجابة صوتية</button>
             <button type="button" class="btn btn--danger-outline btn--sm" data-question-action="clear-audio" data-question-id="${escapeHTML(item.id)}">حذف التسجيل المختار</button>
           </div>
-          <p class="form-help" id="answer-audio-status-${escapeHTML(item.id)}" aria-live="polite">${item.answer_audio_url ? "يوجد تسجيل صوتي مرفق." : "الصيغ: MP3، M4A، AAC، WAV، OGG، OPUS، FLAC، 3GP، WEBM — الحد 20 ميجابايت."}</p>
+          ${canAnswer || item.answer_audio_url ? `<p class="form-help" id="answer-audio-status-${escapeHTML(item.id)}" aria-live="polite">${item.answer_audio_url ? "يوجد تسجيل صوتي مرفق." : "يمكنك اختيار تسجيل صوتي أو تسجيل الإجابة مباشرة. الحد الأقصى 20 ميغابايت."}</p>` : `<p class="form-help" id="answer-audio-status-${escapeHTML(item.id)}" aria-live="polite" hidden></p>`}
           <div class="form-group" style="display:flex;gap:var(--space-2);flex-wrap:wrap;margin-block-start:var(--space-3);">
             <button type="button" class="btn btn--primary btn--sm" data-question-action="${answered ? "edit" : "answer"}" data-question-id="${escapeHTML(item.id)}">${answered ? "حفظ التعديل" : "نشر الإجابة"}</button>
             <button type="button" class="btn btn--danger-outline btn--sm" data-question-action="${answered ? "delete" : "reject"}" data-question-id="${escapeHTML(item.id)}">${answered ? "حذف نهائي" : "رفض / تجاهل"}</button>
@@ -2845,6 +2865,9 @@ async function initSheikhQuestions() {
       ]);
       render(pending, pendingList, false);
       render(answered, answeredList, true);
+      window.__dsacmsPendingQuestions = pending.length;
+      document.querySelectorAll("[data-pending-count]").forEach((el) => { el.textContent = pending.length; el.hidden = !pending.length; });
+      document.dispatchEvent(new CustomEvent("dsacms:pending-questions", { detail: pending.length }));
       if (!canAnswer) {
         // إشراف فقط (مدير الموقع): إخفاء أدوات الإجابة والإبقاء على الرفض/الحذف/التصنيف
         document.querySelectorAll(
@@ -2862,6 +2885,7 @@ async function initSheikhQuestions() {
   document.querySelectorAll("[data-question-tab]").forEach((tab) => {
     tab.addEventListener("click", () => {
       const answered = tab.dataset.questionTab === "answered";
+      document.querySelectorAll("[data-question-tab]").forEach((item) => item.setAttribute("aria-pressed", String(item === tab)));
       if (pendingList) pendingList.hidden = answered;
       if (answeredList) answeredList.hidden = !answered;
     });
@@ -2961,7 +2985,7 @@ async function initSheikhQuestions() {
           const ext = audioFile.name.split(".").pop().toLowerCase();
           if (!audioExtensions.has(ext)) throw new Error("اختر ملفاً صوتياً بصيغة مدعومة فقط.");
           if (audioFile.size > 20 * 1024 * 1024) throw new Error("الحد الأقصى للتسجيل الصوتي 20 ميجابايت.");
-          audioStatus.textContent = "جارٍ تجهيز الرفع إلى Cloudflare R2…";
+          audioStatus.textContent = "جارٍ تجهيز رفع الصوت…";
           audioUrl = await uploadQuestionAudio(id, audioFile, audioStatus);
           if (audioUrlField) audioUrlField.value = audioUrl;
           questionAudioFiles.delete(id);
@@ -3456,6 +3480,7 @@ async function initDashboard() {
   const isAdmin = sessionHasPermission(session, "users.manage");
   const isSheikh = userRole === "sheikh";
   const canWriteContent = sessionHasPermission(session, "content.write");
+  const canPublishContent = sessionHasPermission(session, "content.publish");
   const canDeleteContent = sessionHasPermission(session, "content.delete");
   const canWriteCategories = sessionHasPermission(session, "categories.write");
   const canSeeQuestions = sessionHasPermission(session, "questions.answer") ||
@@ -3517,21 +3542,54 @@ async function initDashboard() {
     $("#panel-mushaf-playlist")?.remove();
   }
 
+  document.querySelectorAll(".dash-nav-group").forEach((group) => {
+    const visible = [...group.querySelectorAll("button,a")].some((el) => !el.hidden && !el.closest("[hidden]"));
+    group.hidden = !visible;
+  });
+  document.querySelectorAll("[data-mobile-tab]").forEach((button) => {
+    const tab = button.dataset.mobileTab;
+    button.hidden = (tab === "content" || tab === "editor") ? !canWriteContent : tab === "questions" ? !canSeeQuestions : false;
+  });
+  document.body.classList.remove("dash-loading");
+  document.body.classList.add("dash-ready");
+  $("#main")?.setAttribute("aria-busy", "false");
+
   /* ---- التنقل بين الألواح (Tabs) ---- */
   const tabs = $$("#dash-tabs button");
   const panels = () => $$(".dash-panel");
+  const drawer = $("#dash-drawer");
+  const drawerOverlay = $("#dash-drawer-overlay");
+  const moreButton = $("#dash-more-btn");
+  function setDrawer(open) {
+    drawer?.classList.toggle("is-open", open);
+    if (drawerOverlay) drawerOverlay.hidden = !open;
+    moreButton?.setAttribute("aria-expanded", String(open));
+  }
   function switchTab(name) {
     tabs.forEach((t) => {
       const sel = t.dataset.tab === name;
       t.setAttribute("aria-current", String(sel));
     });
+    document.querySelectorAll("[data-mobile-tab]").forEach((button) => {
+      button.setAttribute("aria-current", String(button.dataset.mobileTab === name));
+    });
     panels().forEach((p) => {
       p.setAttribute("aria-hidden", String(p.id !== "panel-" + name));
     });
+    setDrawer(false);
+    if (document.activeElement?.closest?.(".dash-nav")) document.activeElement.blur();
+    if (window.matchMedia("(max-width: 56rem)").matches) window.scrollTo({ left: 0, top: 0, behavior: "instant" }); document.documentElement.scrollLeft = 0; document.body.scrollLeft = 0;
   }
   tabs.forEach((t) =>
     t.addEventListener("click", () => switchTab(t.dataset.tab))
   );
+  document.querySelectorAll("[data-mobile-tab]").forEach((button) =>
+    button.addEventListener("click", () => switchTab(button.dataset.mobileTab))
+  );
+  moreButton?.addEventListener("click", () => setDrawer(!drawer?.classList.contains("is-open")));
+  drawerOverlay?.addEventListener("click", () => setDrawer(false));
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") setDrawer(false); });
+  document.addEventListener("dsacms:pending-questions", () => renderStats());
 
   if (canWriteContent) await initMushafPlaylistAdmin();
 
@@ -3554,24 +3612,40 @@ async function initDashboard() {
     const draft = all.filter((c) => c.status === "draft");
     const arch = all.filter((c) => c.status === "archived");
     const withAudio = all.filter((c) => c.audio);
+    const pendingQuestions = Number(window.__dsacmsPendingQuestions || 0);
+    const pendingUsers = isAdmin ? loadUsers().filter((u) => u.status === "pending").length : 0;
+    const attention = $("#overview-attention");
+    if (attention) {
+      const tasks = [];
+      if (canSeeQuestions) tasks.push({ tab: "questions", label: "أسئلة بانتظار المراجعة", value: pendingQuestions });
+      if (canWriteContent) tasks.push({ tab: "content", label: "مسودات تحتاج إكمالاً أو نشراً", value: draft.length });
+      if (isAdmin) tasks.push({ tab: "users", label: "طلبات انضمام بانتظار الموافقة", value: pendingUsers });
+      attention.innerHTML = tasks.length ? `<div class="overview-attention"><h3>يحتاج انتباهك</h3><ul>${tasks.map((task) => `<li><button type="button" data-overview-tab="${task.tab}"><span>${task.label}</span><strong>${task.value}</strong></button></li>`).join("")}</ul></div>` : "";
+    }
+    const shortcuts = $("#overview-shortcuts");
+    if (shortcuts) {
+      shortcuts.innerHTML = [
+        canWriteContent ? '<button type="button" data-overview-tab="editor">＋ إضافة مادة</button>' : "",
+        canSeeQuestions ? `<button type="button" data-overview-tab="questions">مراجعة الأسئلة${pendingQuestions ? ` (${pendingQuestions})` : ""}</button>` : "",
+        canWriteContent ? '<button type="button" data-overview-tab="content">تصفح المواد</button>' : "",
+      ].join("");
+    }
+    document.querySelectorAll("[data-overview-tab]").forEach((button) => {
+      button.onclick = () => switchTab(button.dataset.overviewTab);
+    });
     const cards = [
-      { label: "إجمالي المواد", value: all.length, accent: false },
-      { label: "منشورة", value: pub.length, accent: false },
-      { label: "مسودة", value: draft.length, accent: true },
-      { label: "مؤرشفة", value: arch.length, accent: false },
-      { label: "بملفات صوتية", value: withAudio.length, accent: false },
-      { label: "التصنيفات", value: loadCategories().length, accent: false },
+      { label: "إجمالي المواد", value: all.length, tab: canWriteContent ? "content" : "" },
+      { label: "منشورة", value: pub.length, tab: canWriteContent ? "content" : "" },
+      { label: "مسودة", value: draft.length, accent: true, tab: canWriteContent ? "content" : "" },
+      { label: "مؤرشفة", value: arch.length, tab: canWriteContent ? "content" : "" },
+      { label: "بملفات صوتية", value: withAudio.length, tab: canWriteContent ? "content" : "" },
+      { label: "التصنيفات", value: loadCategories().length, tab: canWriteCategories ? "categories" : "" },
     ];
-    if (isAdmin) cards.push({ label: "المستخدمون", value: loadUsers().length, accent: false });
-    grid.innerHTML = cards
-      .map(
-        (c) => `
-          <div class="stat-card${c.accent ? " stat-card--accent" : ""}">
-            <div class="stat-value">${c.value}</div>
-            <div class="stat-label">${c.label}</div>
-          </div>`
-      )
-      .join("");
+    if (isAdmin) cards.push({ label: "المستخدمون", value: loadUsers().length, tab: "users" });
+    grid.innerHTML = cards.map((c) => c.tab
+      ? `<button type="button" class="stat-card stat-card--button${c.accent ? " stat-card--accent" : ""}" data-overview-tab="${c.tab}"><span class="stat-value">${c.value}</span><span class="stat-label">${c.label}</span></button>`
+      : `<div class="stat-card${c.accent ? " stat-card--accent" : ""}"><div class="stat-value">${c.value}</div><div class="stat-label">${c.label}</div></div>`).join("");
+    grid.querySelectorAll("[data-overview-tab]").forEach((button) => { button.onclick = () => switchTab(button.dataset.overviewTab); });
   }
 
   /* ---- جدول المحتوى ---- */
@@ -3584,6 +3658,8 @@ async function initDashboard() {
   const contentPageSize = 10;
   const contentDesktopView = window.matchMedia("(min-width: 44.001rem)");
   let contentPage = 1;
+  let contentVisibleCount = 15;
+  const contentLoadMore = $("#content-load-more");
 
   function syncContentHorizontalScroll(source = "table") {
     const table = $("#content-table");
@@ -3616,11 +3692,12 @@ async function initDashboard() {
       return (c.title + " " + c.author + " " + c.category).toLowerCase().includes(q);
     });
 
-    const pageCount = contentDesktopView.matches ? Math.max(1, Math.ceil(list.length / contentPageSize)) : 1;
+    const pageCount = Math.max(1, Math.ceil(list.length / contentPageSize));
     contentPage = Math.min(contentPage, pageCount);
 
     if (contentPagination) {
       contentPagination.hidden = !contentDesktopView.matches || list.length <= contentPageSize;
+      if (contentLoadMore) contentLoadMore.hidden = contentDesktopView.matches || list.length <= contentVisibleCount;
       if (!contentPagination.hidden) {
         const visiblePages = new Set([1, pageCount]);
         for (let page = Math.max(1, contentPage - 2); page <= Math.min(pageCount, contentPage + 2); page += 1) {
@@ -3645,14 +3722,16 @@ async function initDashboard() {
     }
 
     if (!list.length) {
-      contentTbody.innerHTML = '<tr><td colspan="6" class="dash-empty">لا توجد مواد بعد. أضف مادة جديدة.</td></tr>';
+      contentTbody.innerHTML = q
+        ? '<tr><td colspan="6" class="dash-empty">لا توجد مواد مطابقة لبحثك.<br><button type="button" class="btn btn--outline" data-clear-content-search>مسح البحث</button></td></tr>'
+        : '<tr><td colspan="6" class="dash-empty">لا توجد مواد بعد. أضف مادة جديدة.</td></tr>';
       requestAnimationFrame(() => syncContentHorizontalScroll());
       return;
     }
 
     const visibleList = contentDesktopView.matches
       ? list.slice((contentPage - 1) * contentPageSize, contentPage * contentPageSize)
-      : list;
+      : list.slice(0, contentVisibleCount);
 
     contentTbody.innerHTML = visibleList
       .map((c) => {
@@ -3674,7 +3753,7 @@ async function initDashboard() {
             <td data-label="التاريخ">${formatDate(c.pubDate)}</td>
             <td class="row-actions" data-label="إجراءات">
               <button type="button" class="btn btn--ghost btn--sm" data-action="edit" data-id="${escapeHTML(c.id)}">تعديل</button>
-              <button type="button" class="btn ${toggleClass} btn--sm" data-action="status" data-id="${escapeHTML(c.id)}">${toggleLabel}</button>
+              ${canPublishContent ? `<button type="button" class="btn ${toggleClass} btn--sm" data-action="status" data-id="${escapeHTML(c.id)}">${toggleLabel}</button>` : ""}
               ${canDeleteContent ? `<button type="button" class="btn btn--danger-outline btn--sm" data-action="delete" data-id="${escapeHTML(c.id)}">حذف</button>` : ""}
             </td>
           </tr>`;
@@ -3692,8 +3771,14 @@ async function initDashboard() {
     renderContentTable();
   });
 
+  contentLoadMore?.addEventListener("click", () => { contentVisibleCount += 15; renderContentTable(); });
+  contentTbody?.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-clear-content-search]")) return;
+    if (contentFilter) contentFilter.value = "";
+    contentPage = 1; contentVisibleCount = 15; renderContentTable(); contentFilter?.focus();
+  });
   contentDesktopView.addEventListener("change", () => {
-    contentPage = 1;
+    contentPage = 1; contentVisibleCount = 15;
     renderContentTable();
   });
 
@@ -3709,8 +3794,8 @@ async function initDashboard() {
         openEditor(content);
       } else if (action === "status") {
         // التحقق من الصلاحية (RBAC)
-        if (!canWriteContent) {
-          showToast("لا تملك صلاحية تعديل الحالة", "error");
+        if (!canPublishContent) {
+          showToast("لا تملك صلاحية نشر المواد أو أرشفتها.", "error");
           return;
         }
         const next = content.status === "published" ? "archived" : "published";
@@ -3757,7 +3842,7 @@ async function initDashboard() {
   }
 
   if (contentFilter) contentFilter.addEventListener("input", debounce(() => {
-    contentPage = 1;
+    contentPage = 1; contentVisibleCount = 15;
     renderContentTable();
   }, 200));
 
@@ -3792,6 +3877,12 @@ async function initDashboard() {
     if (cfStatusDescription && cfStatus) cfStatusDescription.textContent = statusDescriptions[cfStatus.value] || statusDescriptions.published;
   };
   cfStatus?.addEventListener("change", updateStatusDescription);
+  if (!canPublishContent && cfStatus) {
+    const publishedOption = cfStatus.querySelector('option[value="published"]');
+    if (publishedOption) { publishedOption.disabled = true; publishedOption.textContent = "منشور — يحتاج صلاحية نشر"; }
+    if (cfStatus.value === "published") cfStatus.value = "draft";
+    statusDescriptions.draft = "لا تملك صلاحية النشر؛ سيُحفظ العمل مسودة حتى يراجعه من يملك الصلاحية.";
+  }
   updateStatusDescription();
   const archiveUploadButtons = [$("#cf-archive-upload"), $("#cf-archive-upload-pdf")].filter(Boolean);
   const mediaFileInput = $("#cf-media-file");
@@ -3806,11 +3897,11 @@ async function initDashboard() {
   function uploadErrorMessage(error) {
     if (error?.name === "AbortError") return "انتهت مهلة تجهيز الرفع. تحقق من الاتصال وحاول مرة أخرى.";
     if (error?.status === 401) return "انتهت جلستك. سجّل الدخول مجدداً ثم أعد الرفع.";
-    if (error?.status === 403) return "تعذر تصريح الرفع؛ تحقق من إعدادات نطاق الموقع وسياسة R2 CORS ثم حاول مجدداً.";
-    if (error?.status === 404) return "خدمة التخزين غير متاحة حالياً. تحقق من إعدادات الخادم وR2.";
+    if (error?.status === 403) return "تعذر تصريح الرفع. حاول مجدداً، وإن تكرر أبلغ مدير الموقع.";
+    if (error?.status === 404) return "خدمة تخزين الملفات غير متاحة حالياً. حاول بعد قليل.";
     if (error?.status === 413) return "حجم الملف أكبر من الحد المسموح (500 ميغابايت).";
-    if (error?.status === 503) return "إعدادات Cloudflare R2 غير مكتملة على الخادم. أبلغ مدير الموقع.";
-    if (error?.status === 502) return "تعذر إكمال التخزين في Cloudflare R2. أعد المحاولة بعد قليل.";
+    if (error?.status === 503) return "إعدادات تخزين الملفات غير مكتملة. أبلغ مدير الموقع.";
+    if (error?.status === 502) return "تعذر حفظ الملف. أعد المحاولة بعد قليل.";
     return error?.message || "تعذر رفع الملف. تحقق من الاتصال وإعدادات التخزين.";
   }
   function putFileWithProgress(url, file, target, contentType, uploadToken) {
@@ -3858,7 +3949,7 @@ async function initDashboard() {
         error.status = request.status;
         reject(error);
       });
-      request.addEventListener("error", () => reject(new Error("تعذر الاتصال بالتخزين. تحقق من الاتصال وإعدادات السماح بالرفع من المتصفح (R2 CORS).")));
+      request.addEventListener("error", () => reject(new Error("تعذر الاتصال بخدمة تخزين الملفات. تحقق من الاتصال وحاول مجدداً.")));
       request.addEventListener("abort", () => reject(new Error("تم إلغاء رفع الملف.")));
       request.addEventListener("timeout", () => reject(new Error("استغرق الرفع وقتاً أطول من المسموح. تحقق من الاتصال ثم أعد المحاولة.")));
       request.send(file);
@@ -3887,7 +3978,7 @@ async function initDashboard() {
       const button = archiveUploadButtons.find((item) => item.id === (isPdf ? "cf-archive-upload-pdf" : "cf-archive-upload"));
       const field = isPdf ? cfPdf : cfAudio;
       if (button) button.disabled = true;
-      setUploadStatus(target, "جارٍ تجهيز الرفع المباشر إلى Cloudflare R2…", "loading");
+      setUploadStatus(target, "جارٍ تجهيز رفع الملف…", "loading");
       try {
         const uploadPayload = {
             filename: file.name,
@@ -3912,8 +4003,8 @@ async function initDashboard() {
         let uploadedResult;
         let usedArchiveFallback = prepared.provider === "internet-archive-fallback";
         if (usedArchiveFallback) {
-          if (file.size > Number(prepared.archiveMaxBytes || 0)) throw new Error("تعذر R2 والملف أكبر من الحد المسموح للأرشيف الاحتياطي (90 ميغابايت).");
-          setUploadStatus(target, "R2 غير متاح؛ جارٍ الحفظ في أرشيف الإنترنت كمسار احتياطي…", "loading");
+          if (file.size > Number(prepared.archiveMaxBytes || 0)) throw new Error("تعذر الرفع الأساسي، والملف أكبر من حد النسخة الاحتياطية (90 ميغابايت).");
+          setUploadStatus(target, "تعذر الرفع الأساسي؛ جارٍ حفظ نسخة احتياطية…", "loading");
           uploadedResult = await putFileWithProgress(prepared.uploadUrl, file, target, prepared.contentType, prepared.archiveUploadToken);
         } else {
           try {
@@ -3921,10 +4012,10 @@ async function initDashboard() {
           } catch (primaryError) {
             if (!prepared.archiveUploadUrl || !prepared.archiveUploadToken) throw primaryError;
             if (file.size > Number(prepared.archiveMaxBytes || 0)) {
-              throw new Error("تعذر الرفع إلى R2، والملف أكبر من الحد المسموح للأرشيف الاحتياطي (90 ميغابايت).");
+              throw new Error("تعذر الرفع الأساسي، والملف أكبر من حد النسخة الاحتياطية (90 ميغابايت).");
             }
             usedArchiveFallback = true;
-            setUploadStatus(target, "تعذر الحفظ في R2؛ جارٍ التحويل تلقائيًا إلى أرشيف الإنترنت…", "loading");
+            setUploadStatus(target, "تعذر الحفظ الأساسي؛ جارٍ حفظ نسخة احتياطية…", "loading");
             uploadedResult = await putFileWithProgress(prepared.archiveUploadUrl, file, target, prepared.contentType, prepared.archiveUploadToken);
           }
         }
@@ -3942,9 +4033,9 @@ async function initDashboard() {
         }
         if (!isPdf && validateAudioUrl(resolvedFileUrl)) loadAudioDuration(resolvedFileUrl);
         setUploadStatus(target, usedArchiveFallback
-          ? "تعذر R2؛ حُفظ الملف في أرشيف الإنترنت وأُدرج رابطه الاحتياطي تلقائيًا."
-          : "تم حفظ الملف في Cloudflare R2 وإدراج رابطه الأساسي تلقائيًا.", "success");
-        showToast(usedArchiveFallback ? "تعذر R2؛ تم حفظ الملف في أرشيف الإنترنت كمسار احتياطي." : "تم حفظ الملف في Cloudflare R2.", "success");
+          ? "حُفظ الملف في النسخة الاحتياطية وأُدرج رابطه تلقائياً."
+          : "تم حفظ الملف وإدراج رابطه تلقائياً.", "success");
+        showToast(usedArchiveFallback ? "تم حفظ الملف في النسخة الاحتياطية." : "تم حفظ الملف بنجاح.", "success");
       } catch (error) {
         console.error("Media upload failed", error);
         setUploadStatus(target, uploadErrorMessage(error), "error");
@@ -4033,7 +4124,7 @@ async function initDashboard() {
     if (cfFontSize) cfFontSize.value = String(normalizedSettings.fontSize);
     if (cfLineHeight) cfLineHeight.value = String(normalizedSettings.lineHeight);
     if (editorAlert) editorAlert.hidden = true;
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ left: 0, top: 0, behavior: "instant" }); document.documentElement.scrollLeft = 0; document.body.scrollLeft = 0;
   }
 
   function resetEditor() {
@@ -4567,7 +4658,7 @@ async function initDashboard() {
               <button type="button" class="btn btn--outline btn--sm" data-user-status data-id="${escapeHTML(u.id)}">
                 ${u.status === "active" ? "تعطيل" : "تفعيل"}
               </button>
-              <button type="button" class="btn btn--outline btn--sm" data-user-reset data-id="${escapeHTML(u.id)}">استعادة كلمة السر</button>
+              <button type="button" class="btn btn--outline btn--sm" data-user-reset data-id="${escapeHTML(u.id)}">تعيين كلمة مرور جديدة</button>
               <button type="button" class="btn btn--danger-outline btn--sm" data-user-delete data-id="${escapeHTML(u.id)}">حذف</button>`}
             </td>
           </tr>`
@@ -4589,6 +4680,8 @@ async function initDashboard() {
           return;
         }
         const nextRole = normalizeRole(sel.value);
+        const roleOk = await confirmAction("تغيير دور المستخدم", `سيتغير دور «${u.name}» إلى «${roleLabel(nextRole)}» وتتغير صلاحياته فوراً. هل تريد المتابعة؟`, "تغيير الدور", "btn--primary");
+        if (!roleOk) { sel.value = normalizeRole(u.role); return; }
         try {
           const g = JSON.parse(u.granted_permissions || "[]").length;
           const r = JSON.parse(u.revoked_permissions || "[]").length;
@@ -4709,7 +4802,7 @@ async function initDashboard() {
         u.passHash = "";
         saveUsers(users);
         logAudit("RESET_USER_PASSWORD", u.username, "OK");
-        showToast(`تمت استعادة كلمة مرور حساب ${u.name}.`);
+        showToast(`تم تعيين كلمة مرور جديدة لحساب ${u.name}.`);
       }
       if (del) {
         const u = users.find((x) => x.id === del.dataset.id);
@@ -5152,6 +5245,7 @@ async function initAppReleaseAdmin() {
   const render = (item) => {
     release = item;
     const published = item.status === "published";
+    current.setAttribute("aria-busy", "false");
     current.innerHTML = `
       <dl class="app-release-facts">
         <div><dt>الحالة</dt><dd><span class="badge ${published ? "badge--active" : "badge--inactive"}">${published ? "منشور" : "قريباً"}</span></dd></div>
@@ -5159,7 +5253,7 @@ async function initAppReleaseAdmin() {
         <div><dt>حجم الملف</dt><dd>${escapeHTML(formatReleaseSize(item.file_size))}</dd></div>
         <div><dt>آخر رفع</dt><dd>${escapeHTML(formatReleaseDate(item.uploaded_at))}</dd></div>
       </dl>
-      ${item.apk_url ? `<p class="app-release-file"><a href="${escapeHTML(item.apk_url)}" target="_blank" rel="noopener noreferrer">فتح ملف APK الحالي</a></p>` : ""}
+      ${item.apk_url ? `<p class="app-release-file"><a href="${escapeHTML(item.apk_url)}" target="_blank" rel="noopener noreferrer">فتح ملف التطبيق الحالي</a></p>` : ""}
       ${item.release_notes ? `<p class="app-release-notes">${escapeHTML(item.release_notes)}</p>` : ""}`;
     if (statusForm) {
       statusForm.elements.status.value = item.status || "coming_soon";
@@ -5176,6 +5270,8 @@ async function initAppReleaseAdmin() {
       window.location.replace("/pages/login?reason=app-release");
       return;
     }
+    current.setAttribute("aria-busy", "false");
+    current.innerHTML = `<p class="app-release-load-error">تعذر تحميل بيانات الإصدار الحالي.</p>`;
     showNotice(fetchError.message || "تعذر تحميل بيانات الإصدار.", true);
     return;
   }
@@ -5187,10 +5283,10 @@ async function initAppReleaseAdmin() {
   fileInput?.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     const hint = $("#app-release-file-hint");
-    if (!file) { hint.textContent = "اختر ملف APK، بحد أقصى 95 ميغابايت."; return; }
+    if (!file) { hint.textContent = "اختر ملف التطبيق، بحد أقصى 95 ميغابايت."; return; }
     if (!file.name.toLowerCase().endsWith(".apk")) {
       fileInput.value = "";
-      hint.textContent = "الملف يجب أن ينتهي بامتداد .apk.";
+      hint.textContent = "اختر ملف تطبيق أندرويد صحيحاً.";
       return;
     }
     if (file.size > 95 * 1024 * 1024) {
@@ -5204,8 +5300,9 @@ async function initAppReleaseAdmin() {
     event.preventDefault();
     const file = fileInput?.files?.[0];
     const versionValue = $("#app-release-upload-version").value.trim();
-    if (!file) { showNotice("اختر ملف APK أولاً.", true); return; }
+    if (!file) { showNotice("اختر ملف التطبيق أولاً.", true); return; }
     if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(versionValue)) { showNotice("اكتب رقم الإصدار بصيغة مثل 1.0.0.", true); return; }
+    if ($("#app-release-upload-status").value === "published" && !window.confirm("سيظهر رابط تحميل هذا الإصدار للزوار فوراً. هل تريد النشر؟")) return;
     const submit = form.querySelector("[type=submit]");
     submit.disabled = true;
     showNotice("جارٍ رفع الملف وحفظ الإصدار…");
@@ -5225,8 +5322,8 @@ async function initAppReleaseAdmin() {
       });
       render(updated);
       fileInput.value = "";
-      $("#app-release-file-hint").textContent = "اختر ملف APK، بحد أقصى 95 ميغابايت.";
-      showNotice("تم رفع APK وحفظ بيانات الإصدار.");
+      $("#app-release-file-hint").textContent = "اختر ملف التطبيق، بحد أقصى 95 ميغابايت.";
+      showNotice("تم رفع ملف التطبيق وحفظ بيانات الإصدار.");
     } catch (uploadError) {
       showNotice(uploadError.message || "تعذر رفع الملف. تحقق من الاتصال وحاول مجدداً.", true);
     } finally {
@@ -5236,6 +5333,7 @@ async function initAppReleaseAdmin() {
   statusForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!release?.r2_key) return;
+    if (statusForm.elements.status.value === "published" && release.status !== "published" && !window.confirm("سيظهر رابط تحميل التطبيق للزوار فوراً. هل تريد النشر؟")) return;
     const submit = statusForm.querySelector("[type=submit]");
     submit.disabled = true;
     try {
@@ -5618,7 +5716,7 @@ if (document.readyState === "loading") {
 
           <footer class="fu-04__foot">
             <span class="fu-04__total" id="${uid}-total">0 بايت من ${cfg.maxMb} ميجابايت</span>
-            <button class="fu-04__send" id="${uid}-send" type="button" disabled>رفع إلى R2 وتوليد الرابط</button>
+            <button class="fu-04__send" id="${uid}-send" type="button" disabled>رفع الملف وتوليد الرابط</button>
           </footer>
           <p class="fu-04__status" id="${uid}-status" role="status" aria-live="polite"></p>
         </section>
@@ -5687,7 +5785,7 @@ if (document.readyState === "loading") {
         sync();
         render();
         if (picked.length) {
-          statusEl.textContent = `تم تجهيز "${picked[0].name}" — اضغط (رفع إلى R2 وتوليد الرابط)`;
+          statusEl.textContent = `تم تجهيز "${picked[0].name}" — اضغط (رفع الملف وتوليد الرابط)`;
         }
       });
 
@@ -5813,10 +5911,10 @@ if (document.readyState === "loading") {
             targetUrlInput.dispatchEvent(new Event("input", { bubbles: true }));
           }
           if (rowItem) rowItem.style.setProperty("--item-progress", "100%");
-          statusEl.textContent = "تم رفع الملف إلى R2 وتوليد الرابط بنجاح (100%)!";
+          statusEl.textContent = "تم رفع الملف وتوليد الرابط بنجاح.";
         } catch (err) {
           console.error(err);
-          statusEl.textContent = `${err.message || "تعذر إكمال التخزين في Cloudflare R2"}`;
+          statusEl.textContent = `${err.message || "تعذر حفظ الملف"}`;
         } finally {
           sendBtn.disabled = false;
         }
