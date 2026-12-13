@@ -3560,11 +3560,30 @@ async function initDashboard() {
   const drawer = $("#dash-drawer");
   const drawerOverlay = $("#dash-drawer-overlay");
   const moreButton = $("#dash-more-btn");
-  function setDrawer(open) {
+  const drawerCloseButton = $("#dash-drawer-close");
+  const mobileDrawerQuery = window.matchMedia("(max-width: 56rem)");
+  function syncDrawerAccessibility() {
+    if (!drawer) return;
+    const open = drawer.classList.contains("is-open");
+    const mobileClosed = mobileDrawerQuery.matches && !open;
+    drawer.setAttribute("aria-hidden", String(mobileClosed));
+    if ("inert" in drawer) drawer.inert = mobileClosed;
+  }
+  function setDrawer(open, { returnFocus = false } = {}) {
     drawer?.classList.toggle("is-open", open);
     if (drawerOverlay) drawerOverlay.hidden = !open;
     moreButton?.setAttribute("aria-expanded", String(open));
+    moreButton?.setAttribute("aria-label", open ? "إغلاق قائمة أقسام الإدارة" : "فتح قائمة أقسام الإدارة");
+    document.body.classList.toggle("dash-drawer-open", open && mobileDrawerQuery.matches);
+    syncDrawerAccessibility();
+    if (open && mobileDrawerQuery.matches) drawerCloseButton?.focus({ preventScroll: true });
+    else if (returnFocus) moreButton?.focus({ preventScroll: true });
   }
+  syncDrawerAccessibility();
+  mobileDrawerQuery.addEventListener?.("change", () => {
+    if (!mobileDrawerQuery.matches) setDrawer(false);
+    else syncDrawerAccessibility();
+  });
   function switchTab(name) {
     tabs.forEach((t) => {
       const sel = t.dataset.tab === name;
@@ -3586,9 +3605,10 @@ async function initDashboard() {
   document.querySelectorAll("[data-mobile-tab]").forEach((button) =>
     button.addEventListener("click", () => switchTab(button.dataset.mobileTab))
   );
-  moreButton?.addEventListener("click", () => setDrawer(!drawer?.classList.contains("is-open")));
-  drawerOverlay?.addEventListener("click", () => setDrawer(false));
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") setDrawer(false); });
+  moreButton?.addEventListener("click", () => setDrawer(!drawer?.classList.contains("is-open"), { returnFocus: drawer?.classList.contains("is-open") }));
+  drawerCloseButton?.addEventListener("click", () => setDrawer(false, { returnFocus: true }));
+  drawerOverlay?.addEventListener("click", () => setDrawer(false, { returnFocus: true }));
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && drawer?.classList.contains("is-open")) setDrawer(false, { returnFocus: true }); });
   document.addEventListener("dsacms:pending-questions", () => renderStats());
 
   if (canWriteContent) await initMushafPlaylistAdmin();

@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#14253e">
 
-  <title>لوحة إدارة المحتوى | DSACMS</title>
-  <meta name="description" content="لوحة إدارة المحتوى والتصنيفات والمستخدمين وسجل العمليات في نظام DSACMS.">
+  <title>لوحة إدارة المحتوى | موقع الشيخ محمد أحمد الهادي الكرار</title>
+  <meta name="description" content="لوحة إدارة محتوى موقع الشيخ محمد أحمد الهادي الكرار.">
   <meta name="robots" content="noindex, nofollow">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-skeleton-font">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-bottom-footer">
   <link rel="icon" type="image/png" href="../assets/images/logo.png">
 </head>
 
@@ -19,7 +19,7 @@
 
   <header class="site-header">
     <div class="container nav-wrap">
-      <a class="brand" href="../index.html" aria-label="DSACMS – الصفحة الرئيسية">
+      <a class="brand" href="../index.html" aria-label="موقع الشيخ محمد أحمد الهادي الكرار – الصفحة الرئيسية">
         <img src="../assets/images/logo.png" alt="شعار الموقع الرسمي للشيخ محمد أحمد الهادي الكرار" height="60" style="object-fit: contain;">
         <span>الشيخ محمد أحمد الهادي الكرار<small>لوحة إدارة المحتوى</small></span>
       </a>
@@ -98,6 +98,12 @@
 
         <!-- التنقل الداخلي للوحة -->
         <nav class="dash-nav" id="dash-drawer" aria-label="أقسام لوحة الإدارة">
+          <div class="dash-drawer-head">
+            <strong>أقسام الإدارة</strong>
+            <button type="button" class="dash-drawer-close" id="dash-drawer-close" aria-label="إغلاق قائمة أقسام الإدارة">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
           <div class="dash-user">
             <div>
               <strong id="dash-user-name">—</strong>
@@ -572,11 +578,11 @@
 
   <div class="dash-drawer-overlay" id="dash-drawer-overlay" hidden></div>
   <nav class="dash-mobile-bar" aria-label="تنقل الإدارة السريع">
-    <button type="button" data-mobile-tab="overview" aria-current="true"><span aria-hidden="true">⌂</span>اليوم</button>
-    <button type="button" data-mobile-tab="content" data-content-only><span aria-hidden="true">▤</span>المواد</button>
-    <button type="button" class="dash-mobile-add" data-mobile-tab="editor" data-content-only aria-label="إضافة مادة"><span aria-hidden="true">＋</span>إضافة</button>
-    <button type="button" data-mobile-tab="questions" data-questions-only><span aria-hidden="true">؟</span>الأسئلة <b class="dash-count" data-pending-count hidden>0</b></button>
-    <button type="button" id="dash-more-btn" aria-expanded="false" aria-controls="dash-drawer"><span aria-hidden="true">☰</span>المزيد</button>
+    <button type="button" data-mobile-tab="overview" aria-current="true"><span class="dash-mobile-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span><span class="dash-mobile-label">اليوم</span></button>
+    <button type="button" data-mobile-tab="content" data-content-only><span class="dash-mobile-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span><span class="dash-mobile-label">المواد</span></button>
+    <button type="button" class="dash-mobile-add" data-mobile-tab="editor" data-content-only aria-label="إضافة مادة"><span class="dash-mobile-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span class="dash-mobile-label">إضافة</span></button>
+    <button type="button" data-mobile-tab="questions" data-questions-only><span class="dash-mobile-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 8v4M12 16h.01"/></svg></span><span class="dash-mobile-label">الأسئلة</span><b class="dash-count" data-pending-count hidden>0</b></button>
+    <button type="button" id="dash-more-btn" aria-expanded="false" aria-controls="dash-drawer" aria-label="فتح قائمة أقسام الإدارة"><span class="dash-mobile-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><span class="dash-mobile-label">المزيد</span></button>
   </nav>
 <!-- ===== نافذة تأكيد الجمل (Delete/Archive confirmations) ===== -->
   <div class="modal-backdrop" id="confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
@@ -596,20 +602,22 @@
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
 
   <!-- التسجيل لا يجب أن يكون متاحاً للجمهور -->
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-bottom" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:var(--space-2);">
-        <p>© <span id="year">2026</span> DSACMS – لوحة الإدارة</p>
-        <p style="font-size:var(--fs-xs);color:#c4d8d3;">
-          للدعم الفني: <a href="mailto:support@mohamedalahadi.com" style="color:var(--accent-color);">support@mohamedalahadi.com</a> |
-          للتواصل: <a href="mailto:info@mohamedalahadi.com" style="color:var(--accent-color);">info@mohamedalahadi.com</a>
-        </p>
-        <p style="direction:ltr;unicode-bidi:embed;font-size:var(--fs-xs);">لوحة إدارة آمنة حسب الصلاحيات</p>
+  <footer class="site-footer admin-footer">
+    <div class="container admin-footer__inner">
+      <div class="admin-footer__brand">
+        <strong>موقع الشيخ محمد أحمد الهادي الكرار</strong>
+        <p>لوحة إدارة المحتوى والأسئلة والمحاضرات.</p>
       </div>
+      <nav class="admin-footer__links" aria-label="روابط سريعة في لوحة الإدارة">
+        <a href="../index.html">عرض الموقع</a>
+        <a href="account.html">الحساب وكلمة المرور</a>
+        <a href="mailto:support@mohamedalahadi.com">الدعم الفني</a>
+      </nav>
+      <p class="admin-footer__copy">© <span id="year">2026</span> جميع الحقوق محفوظة</p>
     </div>
   </footer>
 
   <!-- التذييل -->
-  <script type="module" src="../assets/js/main.js?v=20261213-admin-skeleton-font" defer></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-admin-bottom-footer" defer></script>
 </body>
 </html>

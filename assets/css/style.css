@@ -4869,3 +4869,93 @@ body.dash-loading .dash-nav [data-admin-only],body.dash-loading .dash-nav [data-
 @media(max-width:56rem){.dash-nav{display:none}.dash-nav.is-open{display:block}}
 @media(max-width:56rem){body[data-page="dashboard"] .nav-overlay{display:none!important}}
 .visually-hidden{width:1px!important;height:1px!important;min-height:0!important}
+
+/* ===== Admin bottom bar, drawer icons, and footer (2026-12-13) =====
+   الأيقونات خطية بنفس أسلوب أيقونات أقسام الإدارة في الموقع:
+   سماكة موحدة، لون كحلي/ذهبي/كريمي، بلا رموز نصية أو ألوان غريبة. */
+.dash-drawer-head{display:none}
+.admin-footer{margin-block-start:3rem;background:#14213D;color:#F7F3E8;border-block-start:4px solid #C9A24B;font-family:var(--font-body)}
+.admin-footer__inner{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.7rem 2rem;padding-block:1.6rem}
+.admin-footer__brand strong{display:block;font-family:var(--font-heading);font-size:1.3rem;line-height:1.5;color:#fff}
+.admin-footer__brand p{margin:.15rem 0 0;color:#d8dfeb}
+.admin-footer__links{display:flex;flex-wrap:wrap;gap:.55rem;justify-content:flex-end}
+.admin-footer__links a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.55rem 1rem;border:1px solid rgb(247 243 232/.32);border-radius:999px;color:#F7F3E8;font-weight:700;text-decoration:none}
+.admin-footer__links a:hover,.admin-footer__links a:focus-visible{border-color:#C9A24B;color:#ffe2a0;background:rgb(201 162 75/.14)}
+.admin-footer__copy{grid-column:1/-1;margin:0;padding-block-start:.8rem;border-block-start:1px solid rgb(247 243 232/.16);color:#c8d2e2;font-size:.9rem}
+@media(max-width:56rem){
+  body[data-page="dashboard"]{padding-block-end:calc(8.25rem + env(safe-area-inset-bottom))}
+  .dash-mobile-bar{
+    inset-inline:.65rem;
+    bottom:calc(.65rem + env(safe-area-inset-bottom));
+    width:auto;max-width:none;
+    grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+    gap:.25rem;padding:.5rem;
+    border:1px solid rgb(201 162 75/.55);border-radius:1.35rem;
+    background:linear-gradient(180deg,#1a2c4f,#14213D);
+    box-shadow:0 14px 34px rgb(20 33 61/.38),inset 0 1px 0 rgb(255 255 255/.12);
+    overflow:visible;
+  }
+  .dash-mobile-bar button{
+    min-width:0;min-height:66px;padding:.42rem .08rem .34rem;gap:.22rem;
+    border-radius:1rem;color:#F7F3E8;font-size:.88rem;line-height:1.15;
+    -webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  }
+  .dash-mobile-icon{display:grid;place-items:center;width:30px;height:30px;color:currentColor}
+  .dash-mobile-icon svg{display:block;width:25px;height:25px}
+  .dash-mobile-label{display:block;white-space:nowrap}
+  .dash-mobile-bar button[aria-current="true"]{
+    background:rgb(201 162 75/.24);color:#ffe2a0;
+    box-shadow:inset 0 0 0 1px rgb(201 162 75/.5);
+  }
+  .dash-mobile-bar button:focus-visible,.dash-drawer-close:focus-visible{outline:3px solid #C9A24B;outline-offset:2px}
+  .dash-mobile-bar .dash-mobile-add{background:transparent;color:#F7F3E8}
+  .dash-mobile-bar .dash-mobile-add .dash-mobile-icon{
+    width:46px;height:46px;margin-block-start:-19px;border:3px solid #14213D;border-radius:50%;
+    background:#C9A24B;color:#14213D;box-shadow:0 8px 18px rgb(0 0 0/.32);
+  }
+  .dash-mobile-bar .dash-mobile-add[aria-current="true"]{background:rgb(201 162 75/.24);color:#ffe2a0}
+  .dash-mobile-bar .dash-count{
+    top:.28rem;inset-inline-end:max(.18rem,calc(50% - 29px));
+    min-width:1.45rem;height:1.45rem;padding-inline:.32rem;
+    border:2px solid #14213D;font-size:.76rem;line-height:1;
+  }
+  /* زر «المزيد» آخر عنصر يساراً في RTL، لذلك يفتح الدرج من اليسار نفسه. */
+  .dash-nav{
+    display:block;visibility:hidden;pointer-events:none;
+    inset-inline-start:auto;inset-inline-end:0;left:0;right:auto;
+    width:min(88vw,350px);max-height:100dvh;padding-block-end:env(safe-area-inset-bottom);
+    background:#F7F3E8;border:0;border-inline-end:4px solid #C9A24B;
+    border-radius:0 1.4rem 1.4rem 0;
+    transform:translateX(-105%);transition:transform .24s ease,visibility 0s linear .24s;
+  }
+  .dash-nav.is-open{visibility:visible;pointer-events:auto;transform:translateX(0);transition:transform .24s ease}
+  .dash-drawer-head{
+    display:flex;align-items:center;justify-content:space-between;gap:1rem;
+    padding:.85rem 1rem;background:#14213D;color:#F7F3E8;border-block-end:3px solid #C9A24B;
+  }
+  .dash-drawer-head strong{font-family:var(--font-heading);font-size:1.25rem}
+  .dash-drawer-close{
+    display:grid;place-items:center;width:48px;height:48px;min-height:48px;padding:0;
+    border:1px solid rgb(247 243 232/.4);border-radius:50%;background:transparent;color:#F7F3E8;cursor:pointer;
+  }
+  .dash-nav .dash-user{background:#fff;border-block-end:1px solid #e7dcc4}
+  .dash-nav button,.dash-nav a.dash-tab-link{min-height:50px;font-size:.98rem}
+  .dash-nav button .svg-icon,.dash-nav a.dash-tab-link .svg-icon{width:21px;height:21px;flex:0 0 auto;color:#9a7a2e}
+  .dash-nav button[aria-current="true"]{background:#14213D;color:#fff;box-shadow:inset 4px 0 0 #C9A24B}
+  .dash-nav button[aria-current="true"] .svg-icon{color:#ffe2a0}
+  .dash-drawer-overlay{background:rgb(20 33 61/.58);backdrop-filter:blur(2px)}
+  body.dash-drawer-open{overflow:hidden}
+  .admin-footer{margin-block-start:2.25rem}
+  .admin-footer__inner{grid-template-columns:1fr;gap:1rem;padding-block:1.35rem}
+  .admin-footer__links{justify-content:flex-start}
+  .admin-footer__links a{flex:1 1 auto}
+}
+@media(max-width:380px){
+  .dash-mobile-bar{inset-inline:.45rem;padding:.42rem}
+  .dash-mobile-bar button{min-height:64px;font-size:.84rem}
+  .dash-mobile-icon svg{width:24px;height:24px}
+  .dash-mobile-bar .dash-mobile-add .dash-mobile-icon{width:44px;height:44px;margin-block-start:-17px}
+}
+@media(prefers-reduced-motion:reduce){
+  .dash-nav,.dash-mobile-bar button{transition:none!important}
+}
