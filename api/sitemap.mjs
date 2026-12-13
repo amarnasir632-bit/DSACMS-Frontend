@@ -19,6 +19,8 @@ export async function GET(request) {
     sitemapEntry(`${SITE_ORIGIN}/pages/search.html`),
     sitemapEntry(`${SITE_ORIGIN}/pages/questions.html`),
     sitemapEntry(`${SITE_ORIGIN}/pages/lectures.html`),
+    sitemapEntry(`${SITE_ORIGIN}/pages/mushaf.html`),
+    sitemapEntry(`${SITE_ORIGIN}/khutba`),
   ];
 
   try {

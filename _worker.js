@@ -177,7 +177,7 @@ async function addContentShareMetadata(response, request, assetPath, env) {
 
     const title = `${material.title || material.name || "درس علمي"} | الشيخ محمد أحمد الهادي الكرار`;
     const description = previewDescription(material);
-    const canonicalUrl = new URL(`/pages/content-detail?id=${encodeURIComponent(id)}`, url.origin).toString();
+    const canonicalUrl = `https://www.mohamedalahadi.com/pages/content-detail.html?id=${encodeURIComponent(id)}`;
     let html = await response.text();
     html = html.replace(/<title\b[^>]*>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttribute(title)}</title>`);
     html = replaceMetaContent(html, "name", "description", description);
@@ -191,6 +191,37 @@ async function addContentShareMetadata(response, request, assetPath, env) {
     }
     if (!/<link\b[^>]*rel=["']canonical["']/i.test(html)) {
       html = html.replace("</head>", `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}">\n</head>`);
+    }
+    const typeMap = { audio: "AudioObject", article: "Article", book: "Book", pdf: "Book" };
+    const ldType = typeMap[String(material.content_type || "audio").toLowerCase()] || "CreativeWork";
+    const jsonLd = {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": ldType,
+          "name": material.title || "درس علمي",
+          "description": description,
+          "url": canonicalUrl,
+          "inLanguage": "ar",
+          ...(material.published_at ? { "datePublished": String(material.published_at).slice(0, 10) } : {}),
+          "author": { "@type": "Person", "@id": "https://www.mohamedalahadi.com/pages/about.html#person", "name": material.author || "الشيخ محمد أحمد الهادي الكرار" },
+          "isPartOf": { "@type": "WebSite", "name": "المكتبة العلمية والصوتية للشيخ محمد أحمد الهادي الكرار", "url": "https://www.mohamedalahadi.com/" },
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "الرئيسية", "item": "https://www.mohamedalahadi.com/" },
+            { "@type": "ListItem", "position": 2, "name": "المحتوى", "item": "https://www.mohamedalahadi.com/pages/search.html" },
+            { "@type": "ListItem", "position": 3, "name": material.title || "درس علمي", "item": canonicalUrl },
+          ],
+        },
+      ],
+    };
+    const ldScript = `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>`;
+    if (/<script\b[^>]*type=["']application\/ld\+json["'][\s\S]*?<\/script>/i.test(html)) {
+      html = html.replace(/<script\b[^>]*type=["']application\/ld\+json["'][\s\S]*?<\/script>/i, ldScript);
+    } else {
+      html = html.replace("</head>", `${ldScript}\n</head>`);
     }
     const headers = new Headers(response.headers);
     headers.delete("Content-Length");
@@ -975,6 +1006,44 @@ async function handleApiRoute(request, env, url, context) {
 
   if (method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
+  }
+
+  if (path === "/sitemap" && method === "GET") {
+    const SITE = "https://www.mohamedalahadi.com";
+    const escapeXml = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const entry = (loc, lastmod) => `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmod ? `\n    <lastmod>${escapeXml(lastmod)}</lastmod>` : ""}\n  </url>`;
+    const urls = [
+      entry(`${SITE}/`),
+      entry(`${SITE}/pages/about.html`),
+      entry(`${SITE}/pages/search.html`),
+      entry(`${SITE}/pages/questions.html`),
+      entry(`${SITE}/pages/lectures.html`),
+      entry(`${SITE}/pages/mushaf.html`),
+      entry(`${SITE}/khutba`),
+    ];
+    if (db) {
+      try {
+        const { results } = await db.prepare(
+          "SELECT id, published_at, created_at FROM materials WHERE status = 'published' ORDER BY id ASC"
+        ).all();
+        for (const m of results || []) {
+          const date = m.published_at || m.created_at;
+          const lastmod = date && !Number.isNaN(new Date(date).getTime())
+            ? new Date(date).toISOString().slice(0, 10) : undefined;
+          urls.push(entry(`${SITE}/pages/content-detail.html?id=${encodeURIComponent(m.id)}`, lastmod));
+        }
+      } catch (error) {
+        console.error("Unable to load published materials for sitemap", error);
+      }
+    }
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>`;
+    return new Response(xml, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=3600",
+      },
+    });
   }
 
   if (db && request.headers.get("Authorization") &&
