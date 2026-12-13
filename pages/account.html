@@ -7,10 +7,10 @@
   <title>الحساب وكلمة المرور | DSACMS</title>
   <meta name="description" content="إعدادات حساب المستخدم في موقع الشيخ محمد أحمد الهادي الكرار.">
   <meta name="robots" content="noindex, nofollow">
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261210-mushaf-playlist">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-ux">
   <link rel="icon" type="image/png" href="../assets/images/logo.png">
 </head>
-<body data-page="account" data-base="../">
+<body data-page="account" data-base="../" class="admin-page">
   <a class="skip-link" href="#main">تخطَّ إلى إعدادات الحساب</a>
   <header class="site-header">
     <div class="container nav-wrap">
@@ -49,20 +49,20 @@
     <section class="auth-card" aria-labelledby="account-title">
       <header>
         <h1 id="account-title">الحساب وكلمة المرور</h1>
-        <p>يمكنك تغيير كلمة مرور حسابك في أي وقت.</p>
+        <p>يمكنك تغيير كلمة مرور حسابك في أي وقت.</p><div class="account-identity" id="account-identity" hidden><strong id="account-name"></strong><span id="account-role"></span></div>
       </header>
       <form id="account-password-form" novalidate>
         <div class="form-group">
           <label for="account-current-password">كلمة المرور الحالية <span class="req" aria-label="مطلوب">*</span></label>
-          <input class="field" id="account-current-password" type="password" autocomplete="current-password" required>
+          <div class="password-field"><input class="field" id="account-current-password" type="password" autocomplete="current-password" required><button type="button" class="password-toggle" data-password-toggle="account-current-password" aria-label="إظهار كلمة المرور">إظهار</button></div>
         </div>
         <div class="form-group">
           <label for="account-new-password">كلمة المرور الجديدة <span class="req" aria-label="مطلوب">*</span></label>
-          <input class="field" id="account-new-password" type="password" autocomplete="new-password" required>
+          <div class="password-field"><input class="field" id="account-new-password" type="password" autocomplete="new-password" required><button type="button" class="password-toggle" data-password-toggle="account-new-password" aria-label="إظهار كلمة المرور">إظهار</button></div>
         </div>
         <div class="form-group">
           <label for="account-confirm-password">تأكيد كلمة المرور الجديدة <span class="req" aria-label="مطلوب">*</span></label>
-          <input class="field" id="account-confirm-password" type="password" autocomplete="new-password" required>
+          <div class="password-field"><input class="field" id="account-confirm-password" type="password" autocomplete="new-password" required><button type="button" class="password-toggle" data-password-toggle="account-confirm-password" aria-label="إظهار كلمة المرور">إظهار</button></div>
         </div>
         <p class="password-policy">يجب أن تتكون كلمة المرور من 8 أحرف على الأقل، وتحتوي على حرف ورقم وحرف كبير أو حرف عربي.</p>
         <p class="hint account-password-error" id="account-password-error" role="alert" hidden></p>
@@ -90,6 +90,6 @@
     </div>
   </footer>
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
-  <script type="module" src="../assets/js/main.js?v=20261213-security-invites" defer></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-admin-ux" defer></script>
 </body>
 </html>

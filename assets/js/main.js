@@ -4155,9 +4155,29 @@ async function initDashboard() {
   const aiMetaButton = $("#btn-ai-meta");
   const aiStatus = $("#ai-audio-status");
   const aiTitles = $("#ai-suggested-titles");
-  [aiBox, aiFullButton, aiMetaButton, aiTitles].filter(Boolean).forEach((element) => {
-    element.hidden = true;
-    element.style.setProperty("display", "none", "important");
+  const canAnalyzeAudio = sessionHasPermission(getSession(), "ai.analyze");
+  if (aiBox) aiBox.hidden = !canAnalyzeAudio;
+  if (!canAnalyzeAudio && aiTitles) aiTitles.hidden = true;
+  function aiDurationHint() {
+    const seconds = Number($("#cf-duration")?.value || 0);
+    if (!seconds) return "ارفع الملف الصوتي أولاً، وابدأ بوضع العنوان والوصف للتجربة قبل التفريغ الكامل.";
+    const minutes = Math.round(seconds / 60);
+    const tokens = Math.round(seconds * 32).toLocaleString("ar-EG");
+    return `مدة الصوت نحو ${minutes} دقيقة (نحو ${tokens} رمز إدخال). ابدأ بالعنوان والوصف، والتفريغ الكامل للمحاضرات الطويلة قد يُقتطع.`;
+  }
+  if (canAnalyzeAudio && aiStatus) aiStatus.textContent = aiDurationHint();
+  $("#btn-ai-health")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    if (aiStatus) aiStatus.textContent = "جارٍ فحص مفتاح Gemini…";
+    try {
+      const health = await fetchApi("/ai/health", { timeout: 30000 });
+      if (aiStatus) aiStatus.textContent = health.ok
+        ? "المفتاح موجود وGoogle قبله. جرّب وضع العنوان والوصف أولاً."
+        : (health.error || "المفتاح غير جاهز.");
+    } catch (error) {
+      if (aiStatus) aiStatus.textContent = error.detail || error.message || "تعذر فحص المفتاح.";
+    } finally { button.disabled = false; }
   });
   const bodyPreview = $("#cf-body-preview");
   const previewButton = $("#btn-md-preview");
@@ -4193,15 +4213,16 @@ async function initDashboard() {
       aiTitles.appendChild(chip);
     }
     aiTitles.hidden = !aiTitles.childElementCount;
+    aiTitles.style.removeProperty("display");
   }
   async function analyzeAudio(mode) {
     const audioUrl = cfAudio?.value.trim();
     if (!audioUrl) { if (aiStatus) aiStatus.textContent = "ارفع الملف الصوتي أو أدخل رابطه أولاً."; cfAudio?.focus(); return; }
     const buttons = [$("#btn-ai-full"), $("#btn-ai-meta")].filter(Boolean);
     buttons.forEach((button) => { button.disabled = true; });
-    if (aiStatus) aiStatus.textContent = "جارٍ رفع الصوت وتحليله… قد يستغرق ذلك عدة دقائق.";
+    if (aiStatus) aiStatus.textContent = `جارٍ رفع الصوت وتحليله… ${aiDurationHint()} لا تغلق الصفحة.`;
     try {
-      const result = await fetchApi("/ai/analyze-audio", { method: "POST", body: JSON.stringify({ audioUrl, storageKey: cfAudio.dataset.storageKey || "", mode, categories: loadCategories() }), timeout: 300000 });
+      const result = await fetchApi("/ai/analyze-audio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audioUrl, storageKey: cfAudio.dataset.storageKey || "", mode, categories: loadCategories() }), timeout: mode === "full" ? 600000 : 300000 });
       if (result?.ok === false) throw new Error(result.error || "تعذر التحليل.");
       if (cfTitle) cfTitle.value = result.title || cfTitle.value;
       if (cfDesc) cfDesc.value = result.description || cfDesc.value;

@@ -432,7 +432,7 @@ function isPrivateHostname(hostname) {
 }
 
 const TRUSTED_DOWNLOAD_HOSTS = new Set([
-  "mohamedalahadi.com", "mohamedalahadi.com", "media.mohamedalahadi.com",
+  "mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com",
   "archive.org", "drive.google.com", "drive.usercontent.google.com",
 ]);
 
@@ -915,7 +915,7 @@ async function handleDownloadProxy(request, env, url) {
 
   // Own media files are served from R2 only when the key is public/accessible.
   const mediaIndex = parsedTarget.pathname.indexOf("/api/media/");
-  const isOwnHost = ["mohamedalahadi.com", "mohamedalahadi.com", "media.mohamedalahadi.com"].includes(parsedTarget.hostname) ||
+  const isOwnHost = ["mohamedalahadi.com", "www.mohamedalahadi.com", "media.mohamedalahadi.com"].includes(parsedTarget.hostname) ||
     parsedTarget.origin === url.origin;
   if (mediaIndex >= 0 && isOwnHost) {
     if (!r2) return jsonResponse({ error: "الملف غير موجود" }, 404, origin);
@@ -976,110 +976,224 @@ async function handleDownloadProxy(request, env, url) {
   );
 }
 
+class AiAnalyzeError extends Error {
+  constructor(message, code, status = 500) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
 function normalizeGeminiAudioMime(rawMime, pathOrUrl = "") {
   const lowerUrl = String(pathOrUrl || "").toLowerCase().split("?")[0];
   if (lowerUrl.endsWith(".mp3")) return "audio/mp3";
-  if (lowerUrl.endsWith(".m4a") || lowerUrl.endsWith(".mp4")) return "audio/mp4";
+  if (lowerUrl.endsWith(".m4a")) return "audio/m4a";
   if (lowerUrl.endsWith(".wav")) return "audio/wav";
-  if (lowerUrl.endsWith(".ogg") || lowerUrl.endsWith(".opus")) return "audio/ogg";
+  if (lowerUrl.endsWith(".opus")) return "audio/opus";
+  if (lowerUrl.endsWith(".ogg") || lowerUrl.endsWith(".oga")) return "audio/ogg";
   if (lowerUrl.endsWith(".flac")) return "audio/flac";
   if (lowerUrl.endsWith(".aac")) return "audio/aac";
   const clean = String(rawMime || "").toLowerCase().split(";")[0].trim();
   if (clean === "audio/mpeg" || clean === "audio/mp3") return "audio/mp3";
-  if (clean === "audio/x-m4a" || clean === "audio/m4a" || clean === "audio/mp4") return "audio/mp4";
-  if (clean.startsWith("audio/")) return clean;
+  if (clean === "audio/x-m4a" || clean === "audio/m4a" || clean === "audio/mp4") return "audio/m4a";
+  if (clean === "audio/x-wav") return "audio/wav";
+  if (clean === "audio/x-aac") return "audio/aac";
+  if (clean === "audio/x-flac") return "audio/flac";
+  if (["audio/wav", "audio/aac", "audio/ogg", "audio/flac", "audio/opus"].includes(clean)) return clean;
   return "audio/mp3";
+}
+
+// ترجمة خطأ Google إلى رسالة عربية دقيقة دون كشف المفتاح أو تفاصيل حساسة
+function geminiErrorFromGoogle(status, errText, stage) {
+  let googleMessage = "";
+  let googleStatus = "";
+  try {
+    const parsed = JSON.parse(errText || "{}");
+    googleMessage = String(parsed?.error?.message || "");
+    googleStatus = String(parsed?.error?.status || "");
+  } catch (_) {}
+  const haystack = `${googleStatus} ${googleMessage}`.toLowerCase();
+  if (status === 400 && (haystack.includes("api key") || haystack.includes("api_key"))) {
+    return new AiAnalyzeError("مفتاح Gemini غير صالح أو مقيد؛ راجع GEMINI_API_KEY في Cloudflare وقيود المفتاح في Google AI Studio.", "gemini_key_invalid", 502);
+  }
+  if (status === 401 || status === 403) {
+    return new AiAnalyzeError("Google رفض مفتاح Gemini (صلاحية أو قيود على المفتاح أو المشروع)؛ راجع المفتاح في Google AI Studio.", "gemini_key_forbidden", 502);
+  }
+  if (status === 429 || haystack.includes("quota") || haystack.includes("resource_exhausted")) {
+    return new AiAnalyzeError("تجاوزت حصة Gemini المجانية أو حد الطلبات مؤقتاً؛ انتظر ثم حاول، أو راجع حدود مشروعك في Google AI Studio.", "gemini_quota", 429);
+  }
+  if (status === 404) {
+    return new AiAnalyzeError("نموذج Gemini المطلوب غير متاح لهذا المفتاح أو المشروع.", "gemini_model_unavailable", 502);
+  }
+  if (status === 413 || haystack.includes("too large") || haystack.includes("payload")) {
+    return new AiAnalyzeError("الملف الصوتي أكبر مما تقبله خدمة Gemini في هذا الطلب؛ جرّب ملفاً أصغر أو مضغوطاً.", "gemini_file_too_large", 413);
+  }
+  if (status >= 500) {
+    return new AiAnalyzeError(`خدمة Gemini غير متاحة مؤقتاً أثناء ${stage} (HTTP ${status})؛ حاول بعد قليل.`, "gemini_unavailable", 502);
+  }
+  return new AiAnalyzeError(`رفضت Google طلب التحليل أثناء ${stage} (HTTP ${status})${googleMessage ? `: ${googleMessage.slice(0, 180)}` : ""}.`, "gemini_rejected", 502);
+}
+
+async function geminiFetch(apiKey, url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("x-goog-api-key", apiKey);
+  return fetch(url, { ...options, headers });
+}
+
+// فحص خفيف: وجود المفتاح وقبول Google له عبر بيانات النموذج، دون توليد أو تحليل
+async function checkGeminiHealth(env) {
+  const apiKey = String(env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return { ok: false, configured: false, code: "gemini_key_missing",
+      error: "مفتاح GEMINI_API_KEY غير مضاف في إعدادات Cloudflare Variables and Secrets." };
+  }
+  try {
+    const res = await geminiFetch(apiKey, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash");
+    if (res.ok) return { ok: true, configured: true, model: "gemini-2.5-flash" };
+    const err = geminiErrorFromGoogle(res.status, await res.text().catch(() => ""), "فحص المفتاح");
+    return { ok: false, configured: true, code: err.code, error: err.message };
+  } catch (_) {
+    return { ok: false, configured: true, code: "gemini_unreachable",
+      error: "تعذر الوصول إلى خدمة Gemini لفحص المفتاح؛ حاول بعد قليل." };
+  }
 }
 
 async function analyzeAudioWithGemini(env, { audioUrl, storageKey, mode = "full", categories = [] }, originUrl) {
   const apiKey = String(env.GEMINI_API_KEY || "").trim();
-  if (!apiKey) throw new Error("مفتاح GEMINI_API_KEY غير مضاف في إعدادات Cloudflare Variables and Secrets.");
+  if (!apiKey) throw new AiAnalyzeError("مفتاح GEMINI_API_KEY غير مضاف في إعدادات Cloudflare Variables and Secrets.", "gemini_key_missing", 503);
+  const cleanMode = mode === "metadata" ? "metadata" : "full";
   const r2 = getR2Binding(env);
   let audioStream = null, contentLength = 0, mimeType = "audio/mpeg";
   const GEMINI_MAX_BYTES = 500 * 1024 * 1024;
-  const audioKeyPattern = /^media\/audio\/[A-Za-z0-9._-]+\.(?:mp3|m4a|wav|ogg|oga|opus|aac|flac|wma)$/i;
+  const audioKeyPattern = /^media\/audio\/[A-Za-z0-9][A-Za-z0-9._/-]*\.(?:mp3|m4a|wav|ogg|oga|opus|aac|flac)$/i;
   let keyToTry = String(storageKey || "").trim();
-  if (keyToTry && !audioKeyPattern.test(keyToTry)) {
-    throw new Error("مفتاح التخزين غير مسموح به للتحليل الصوتي.");
-  }
+  if (keyToTry && (!audioKeyPattern.test(keyToTry) || keyToTry.includes(".."))) keyToTry = "";
   if (!keyToTry && audioUrl) {
     try {
       const parsed = new URL(audioUrl, originUrl);
-      const candidate = decodeURIComponent(parsed.pathname.replace(/^\/api\/media\//, "").replace(/^\/+/, ""));
-      if (audioKeyPattern.test(candidate)) keyToTry = candidate;
+      let candidate = decodeURIComponent(parsed.pathname.replace(/^\/api\/media\//, "").replace(/^\/+/, ""));
+      if (!audioKeyPattern.test(candidate) && candidate.startsWith("audio/")) {
+        candidate = `media/${candidate}`;
+      }
+      if (audioKeyPattern.test(candidate) && !candidate.includes("..")) keyToTry = candidate;
     } catch (_) {}
   }
   if (r2 && keyToTry) {
-    const obj = await r2.get(keyToTry);
+    const obj = await r2.get(keyToTry).catch(() => null);
     if (obj) {
-      if (Number(obj.size || 0) > GEMINI_MAX_BYTES) throw new Error("حجم الملف الصوتي أكبر من الحد المسموح للتحليل.");
+      if (Number(obj.size || 0) > GEMINI_MAX_BYTES) {
+        throw new AiAnalyzeError("حجم الملف الصوتي أكبر من 500 ميغابايت، وهو حد التحليل الحالي في الموقع؛ ضغطه أو قسّمه أولاً.", "file_too_large", 413);
+      }
       audioStream = obj.body; contentLength = Number(obj.size || 0);
-      mimeType = obj.httpMetadata?.contentType || (/\.m4a$/i.test(keyToTry) ? "audio/mp4" : "audio/mpeg");
+      mimeType = obj.httpMetadata?.contentType || "audio/mpeg";
     }
   }
   if (!audioStream && audioUrl) {
     let parsed;
     try { parsed = new URL(audioUrl, originUrl); } catch (_) { parsed = null; }
     if (!parsed || !isTrustedDownloadUrl(parsed)) {
-      throw new Error("رابط الملف الصوتي غير مسموح به للتحليل.");
+      throw new AiAnalyzeError("رابط الملف الصوتي غير مسموح به للتحليل؛ ارفع الملف إلى R2 أو استعمل رابطاً من نطاق الموقع.", "audio_url_untrusted", 400);
+    }
+    if (/\.wma(?:\?|$)/i.test(parsed.pathname)) {
+      throw new AiAnalyzeError("صيغة WMA غير مدعومة في Gemini؛ حوّل الملف إلى MP3 أو M4A أولاً.", "audio_format_unsupported", 415);
     }
     let current = parsed;
     let upstream = null;
     for (let hop = 0; hop <= 5; hop++) {
-      if (!isTrustedDownloadUrl(current)) throw new Error("رابط الملف الصوتي غير مسموح به للتحليل.");
+      if (!isTrustedDownloadUrl(current)) throw new AiAnalyzeError("رابط الملف الصوتي غير مسموح به للتحليل.", "audio_url_untrusted", 400);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 60000);
       try {
         upstream = await fetch(current.toString(), { redirect: "manual", signal: controller.signal });
+      } catch (_) {
+        throw new AiAnalyzeError("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.", "audio_fetch_failed", 502);
       } finally { clearTimeout(timer); }
       if ([301, 302, 303, 307, 308].includes(upstream.status)) {
         const location = upstream.headers.get("Location");
-        if (!location || hop === 5) throw new Error("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.");
+        if (!location || hop === 5) throw new AiAnalyzeError("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.", "audio_fetch_failed", 502);
         current = new URL(location, current);
         continue;
       }
       break;
     }
-    if (!upstream || !upstream.ok) throw new Error("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.");
+    if (!upstream || !upstream.ok) throw new AiAnalyzeError("تعذر الوصول إلى الملف الصوتي من الرابط المحدد لتحليله.", "audio_fetch_failed", 502);
     contentLength = Number(upstream.headers.get("Content-Length") || 0);
-    if (contentLength > GEMINI_MAX_BYTES) throw new Error("حجم الملف الصوتي أكبر من الحد المسموح للتحليل.");
+    if (contentLength > GEMINI_MAX_BYTES) {
+      throw new AiAnalyzeError("حجم الملف الصوتي أكبر من 500 ميغابايت، وهو حد التحليل الحالي في الموقع؛ ضغطه أو قسّمه أولاً.", "file_too_large", 413);
+    }
     audioStream = boundedStream(upstream.body, GEMINI_MAX_BYTES);
     const ct = upstream.headers.get("Content-Type"); if (ct && ct.includes("audio/")) mimeType = ct.split(";")[0].trim();
   }
-  if (!audioStream) throw new Error("لم يتم العثور على الملف الصوتي لتحليله. تأكد من رفع الملف أولاً.");
+  if (!audioStream) throw new AiAnalyzeError("لم يتم العثور على الملف الصوتي لتحليله. تأكد من رفع الملف أولاً.", "audio_not_found", 404);
   mimeType = normalizeGeminiAudioMime(mimeType, keyToTry || audioUrl);
   const startHeaders = { "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Type": mimeType, "Content-Type": "application/json" };
   if (contentLength > 0) startHeaders["X-Goog-Upload-Header-Content-Length"] = String(contentLength);
-  const startRes = await fetch(`https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(apiKey)}`, { method: "POST", headers: startHeaders, body: JSON.stringify({ file: { display_name: `dsacms_audio_${Date.now()}` } }) });
-  if (!startRes.ok) { console.error("Gemini Upload Start Error:", await startRes.text().catch(() => "")); throw new Error("تعذر بدء جلسة رفع الملف الصوتي إلى خدمة الذكاء الاصطناعي."); }
+  const startRes = await geminiFetch(apiKey, "https://generativelanguage.googleapis.com/upload/v1beta/files", { method: "POST", headers: startHeaders, body: JSON.stringify({ file: { display_name: `dsacms_audio_${Date.now()}` } }) });
+  if (!startRes.ok) {
+    throw geminiErrorFromGoogle(startRes.status, await startRes.text().catch(() => ""), "بدء رفع الملف إلى Gemini");
+  }
   const googleUploadUrl = startRes.headers.get("x-goog-upload-url");
-  if (!googleUploadUrl) throw new Error("لم يرجع خادم Gemini رابط استلام الملف الصوتي.");
+  if (!googleUploadUrl) throw new AiAnalyzeError("لم يرجع خادم Gemini رابط استلام الملف الصوتي.", "gemini_upload_no_url", 502);
   const uploadHeaders = { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize", "Content-Type": mimeType };
   if (contentLength > 0) uploadHeaders["Content-Length"] = String(contentLength);
-  const uploadRes = await fetch(googleUploadUrl, { method: "POST", headers: uploadHeaders, body: audioStream });
-  if (!uploadRes.ok) { console.error("Gemini Stream Upload Error:", await uploadRes.text().catch(() => "")); throw new Error("تعذر نقل الملف الصوتي لتحليله بالذكاء الاصطناعي."); }
-  const uploadedFileInfo = await uploadRes.json();
+  let uploadRes;
+  try {
+    uploadRes = await fetch(googleUploadUrl, { method: "POST", headers: uploadHeaders, body: audioStream });
+  } catch (_) {
+    throw new AiAnalyzeError("انقطع نقل الملف الصوتي إلى Gemini؛ تحقق من حجم الملف وحاول مرة أخرى.", "gemini_upload_interrupted", 502);
+  }
+  if (!uploadRes.ok) {
+    throw geminiErrorFromGoogle(uploadRes.status, await uploadRes.text().catch(() => ""), "رفع الملف إلى Gemini");
+  }
+  const uploadedFileInfo = await uploadRes.json().catch(() => null);
   const fileUri = uploadedFileInfo?.file?.uri, googleFileName = uploadedFileInfo?.file?.name;
-  if (!fileUri) throw new Error("لم يتم استلام معرف الملف الصوتي من Gemini.");
+  if (!fileUri) throw new AiAnalyzeError("لم يتم استلام معرف الملف الصوتي من Gemini.", "gemini_upload_no_file", 502);
   try {
     let fileState = uploadedFileInfo?.file?.state || "ACTIVE";
-    for (let i = 0; i < 12 && fileState === "PROCESSING"; i++) {
+    for (let i = 0; i < 30 && fileState === "PROCESSING"; i++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
-      const checkRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/${googleFileName}?key=${encodeURIComponent(apiKey)}`);
-      if (checkRes.ok) fileState = (await checkRes.json())?.state || "ACTIVE";
+      const checkRes = await geminiFetch(apiKey, `https://generativelanguage.googleapis.com/v1beta/${googleFileName}`);
+      if (checkRes.ok) fileState = (await checkRes.json().catch(() => null))?.state || fileState;
     }
-    const catListText = Array.isArray(categories) && categories.length ? categories.map((c) => c.name || c).join("، ") : "خطب جمعة، تفسير، دروس عامة، محاضرات، عقيدة، فقه";
-    const promptText = `أنت مساعد علمي شرعي متخصص في أرشفة دروس وخطب فضيلة الشيخ محمد أحمد الهادي الكرار. استمع إلى التسجيل بالكامل، وأخرج كائن JSON صالحاً باللغة العربية الفصحى يحتوي title عنواناً دقيقاً وجذاباً، suggestedTitles مصفوفة من 3 بدائل، description نبذة وافية من سطرين إلى ثلاثة، categoryName تصنيفاً من هذه القائمة فقط (${catListText})، keywords من 5 إلى 8 كلمات مفتاحية، وmarkdownBody تفريغاً كاملاً منسقاً بـ Markdown (اتركه فارغاً في وضع metadata). في التفريغ استخدم ## للعناوين، وضع الآيات بين ﴿...﴾ داخل اقتباس >، والأحاديث والاقتباسات في >، والنقاط بالقوائم، وأبرز المهم بخط عريض. صحح العفوي إملائياً مع الحفاظ على كلام الشيخ ومعانيه.`;
-    mimeType = normalizeGeminiAudioMime(mimeType, keyToTry || audioUrl);
-    const modelAttempts = [
-      { model: "gemini-2.5-flash", config: { temperature: 0.2, maxOutputTokens: 65536, responseMimeType: "application/json", thinkingConfig: { thinkingBudget: 0 } } },
-      { model: "gemini-2.5-flash", config: { temperature: 0.2, maxOutputTokens: 32768, responseMimeType: "application/json" } },
-      { model: "gemini-2.5-flash-lite", config: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json" } },
-    ];
-    let genData = null;
-    let lastGoogleError = "";
+    if (fileState === "FAILED") {
+      throw new AiAnalyzeError("فشلت معالجة الملف الصوتي داخل Gemini؛ غالباً الصيغة أو الترميز غير مقبول، حوّله إلى MP3 أو M4A قياسي وحاول.", "gemini_file_failed", 422);
+    }
+    if (fileState === "PROCESSING") {
+      throw new AiAnalyzeError("ما زال Gemini يعالج الملف بعد دقيقة؛ حاول مرة أخرى بعد قليل، وفضّل ملفاً أقصر للتجربة الأولى.", "gemini_file_processing", 503);
+    }
+    const cleanCategories = (Array.isArray(categories) ? categories : [])
+      .map((c) => String(c?.name || c || "").trim()).filter(Boolean).slice(0, 40);
+    const catListText = cleanCategories.length ? cleanCategories.join("، ") : "خطب جمعة، تفسير، دروس عامة، محاضرات، عقيدة، فقه";
+    const basePrompt = `أنت مساعد علمي شرعي متخصص في أرشفة دروس وخطب فضيلة الشيخ محمد أحمد الهادي الكرار. أخرج كائن JSON صالحاً باللغة العربية الفصحى يحتوي title عنواناً دقيقاً وجذاباً، suggestedTitles مصفوفة من 3 بدائل، description نبذة وافية من سطرين إلى ثلاثة، categoryName تصنيفاً من هذه القائمة فقط (${catListText})، وkeywords من 5 إلى 8 كلمات مفتاحية.`;
+    const promptText = cleanMode === "metadata"
+      ? `${basePrompt} استمع إلى التسجيل بما يكفي لتحديد موضوعه بدقة، ولا تُخرج أي تفريغ نصي.`
+      : `${basePrompt} أضف markdownBody تفريغاً كاملاً منسقاً بـ Markdown: استخدم ## للعناوين، وضع الآيات بين ﴿...﴾ داخل اقتباس >، والأحاديث والاقتباسات في >، والنقاط بالقوائم، وأبرز المهم بخط عريض. صحح العفوي إملائياً مع الحفاظ على كلام الشيخ ومعانيه.`;
+    const responseSchema = {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        suggestedTitles: { type: "array", items: { type: "string" } },
+        description: { type: "string" },
+        categoryName: { type: "string" },
+        keywords: { type: "array", items: { type: "string" } },
+        ...(cleanMode === "full" ? { markdownBody: { type: "string" } } : {}),
+      },
+      required: ["title", "suggestedTitles", "description", "categoryName", "keywords",
+        ...(cleanMode === "full" ? ["markdownBody"] : [])],
+    };
+    const modelAttempts = cleanMode === "metadata"
+      ? [
+          { model: "gemini-2.5-flash", config: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: "application/json", responseSchema, thinkingConfig: { thinkingBudget: 0 } } },
+          { model: "gemini-2.5-flash-lite", config: { temperature: 0.2, maxOutputTokens: 4096, responseMimeType: "application/json", responseSchema } },
+        ]
+      : [
+          { model: "gemini-2.5-flash", config: { temperature: 0.2, maxOutputTokens: 65536, responseMimeType: "application/json", responseSchema, thinkingConfig: { thinkingBudget: 0 } } },
+          { model: "gemini-2.5-flash", config: { temperature: 0.2, maxOutputTokens: 32768, responseMimeType: "application/json", responseSchema } },
+          { model: "gemini-2.5-flash-lite", config: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: "application/json", responseSchema } },
+        ];
+    let lastError = null;
     for (const attempt of modelAttempts) {
-      const genRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      const genRes = await geminiFetch(apiKey, `https://generativelanguage.googleapis.com/v1beta/models/${attempt.model}:generateContent`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1087,24 +1201,52 @@ async function analyzeAudioWithGemini(env, { audioUrl, storageKey, mode = "full"
           generationConfig: attempt.config,
         }),
       });
-      if (genRes.ok) { genData = await genRes.json(); break; }
-      const errText = await genRes.text().catch(() => "");
-      console.error(`Gemini [${attempt.model}] Error (${genRes.status}):`, errText);
-      try { lastGoogleError = JSON.parse(errText)?.error?.message || `HTTP ${genRes.status}`; }
-      catch (_) { lastGoogleError = `HTTP ${genRes.status}`; }
+      if (!genRes.ok) {
+        lastError = geminiErrorFromGoogle(genRes.status, await genRes.text().catch(() => ""), "توليد التحليل");
+        // أخطاء المفتاح والحصة لا يصلحها تبديل النموذج غالباً، عدا الحصة فقد تختلف بين النماذج
+        if (["gemini_key_invalid", "gemini_key_forbidden"].includes(lastError.code)) throw lastError;
+        continue;
+      }
+      const genData = await genRes.json().catch(() => null);
+      const candidate = genData?.candidates?.[0];
+      const finishReason = String(candidate?.finishReason || "");
+      if (finishReason === "MAX_TOKENS") {
+        throw new AiAnalyzeError(cleanMode === "full"
+          ? "اقتُطع رد Gemini قبل اكتمال التفريغ لأن المحاضرة طويلة؛ جرّب وضع العنوان والوصف فقط، أو قسّم الصوت لأجزاء أقصر للتفريغ."
+          : "اقتُطع رد Gemini قبل اكتماله؛ حاول مرة أخرى.", "gemini_output_truncated", 502);
+      }
+      if (finishReason && finishReason !== "STOP") {
+        lastError = new AiAnalyzeError(`توقف توليد Gemini بسبب ${finishReason}؛ حاول مرة أخرى أو بملف أقصر.`, "gemini_generation_stopped", 502);
+        continue;
+      }
+      const parts = candidate?.content?.parts || [];
+      const textPart = parts.find((part) => typeof part.text === "string" && !part.thought) || parts[0];
+      let rawJsonText = String(textPart?.text || "").trim();
+      rawJsonText = rawJsonText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+      const firstBrace = rawJsonText.indexOf("{");
+      const lastBrace = rawJsonText.lastIndexOf("}");
+      if (firstBrace !== -1 && lastBrace > firstBrace) rawJsonText = rawJsonText.slice(firstBrace, lastBrace + 1);
+      let parsed;
+      try {
+        parsed = JSON.parse(rawJsonText);
+      } catch (_) {
+        lastError = new AiAnalyzeError("رجع Gemini بنص غير مكتمل أو غير صالح للقراءة؛ حاول مرة أخرى، وإن تكرر مع التفريغ الكامل فالمحاضرة أطول من حد الإخراج.", "gemini_bad_json", 502);
+        continue;
+      }
+      return {
+        title: String(parsed.title || "").trim(),
+        suggestedTitles: Array.isArray(parsed.suggestedTitles) ? parsed.suggestedTitles.slice(0, 3) : [],
+        description: String(parsed.description || "").trim(),
+        categoryName: String(parsed.categoryName || "").trim(),
+        keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [],
+        markdownBody: cleanMode === "full" ? String(parsed.markdownBody || "").trim() : "",
+      };
     }
-    if (!genData) throw new Error(`تعذر إكمال التحليل الذكي للملف الصوتي (${lastGoogleError}).`);
-    const parts = genData?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts.find((part) => typeof part.text === "string" && !part.thought) || parts[0];
-    let rawJsonText = String(textPart?.text || "{}").trim();
-    rawJsonText = rawJsonText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-    const firstBrace = rawJsonText.indexOf("{");
-    const lastBrace = rawJsonText.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace > firstBrace) rawJsonText = rawJsonText.slice(firstBrace, lastBrace + 1);
-    const parsed = JSON.parse(rawJsonText);
-    return { title: String(parsed.title || "").trim(), suggestedTitles: Array.isArray(parsed.suggestedTitles) ? parsed.suggestedTitles.slice(0, 3) : [], description: String(parsed.description || "").trim(), categoryName: String(parsed.categoryName || "").trim(), keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [], markdownBody: String(parsed.markdownBody || "").trim() };
+    throw lastError || new AiAnalyzeError("تعذر إكمال التحليل الذكي للملف الصوتي.", "gemini_failed", 502);
   } finally {
-    if (googleFileName) fetch(`https://generativelanguage.googleapis.com/v1beta/${googleFileName}?key=${encodeURIComponent(apiKey)}`, { method: "DELETE" }).catch(() => {});
+    if (googleFileName) {
+      await geminiFetch(apiKey, `https://generativelanguage.googleapis.com/v1beta/${googleFileName}`, { method: "DELETE" }).catch(() => {});
+    }
   }
 }
 
@@ -1308,17 +1450,26 @@ async function handleApiRoute(request, env, url, context) {
     return jsonResponse({ status: "ok", migration: migInfo }, 200, origin);
   }
 
-  if (path === "/ai/analyze-audio" && method === "POST") {
+  if ((path === "/ai/analyze-audio" && method === "POST") || (path === "/ai/health" && method === "GET")) {
     try {
       if (!db) return jsonResponse({ ok: false, error: "خدمة الدخول غير متاحة حالياً." }, 503, origin);
       const sessionUser = await getD1SessionUser(db, request);
       if (!sessionUser) return jsonResponse({ ok: false, error: "يلزم تسجيل الدخول لتحليل الصوت." }, 401, origin);
       if (!hasPermission(sessionUser, "ai.analyze")) return jsonResponse({ ok: false, error: "ليس لديك صلاحية تحليل الصوت." }, 403, origin);
-      const body = await request.json();
+      if (path === "/ai/health") {
+        const health = await checkGeminiHealth(env);
+        return jsonResponse(health, health.ok ? 200 : 503, origin);
+      }
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return jsonResponse({ ok: false, code: "bad_request", error: "طلب التحليل غير صالح." }, 400, origin);
+      }
       const result = await analyzeAudioWithGemini(env, body, url.origin);
       return jsonResponse({ ok: true, ...result }, 200, origin);
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || "تعذر تحليل الملف الصوتي بالذكاء الاصطناعي." }, 500, origin);
+      return jsonResponse(
+        { ok: false, code: err?.code || "ai_analyze_failed", error: err?.message || "تعذر تحليل الملف الصوتي بالذكاء الاصطناعي." },
+        Number(err?.status) || 500, origin);
     }
   }
 

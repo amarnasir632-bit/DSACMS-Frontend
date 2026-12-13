@@ -9,11 +9,11 @@
   <meta name="description" content="لوحة إدارة المحتوى والتصنيفات والمستخدمين وسجل العمليات في نظام DSACMS.">
   <meta name="robots" content="noindex, nofollow">
 
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261210-mushaf-playlist">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261213-admin-ux">
   <link rel="icon" type="image/png" href="../assets/images/logo.png">
 </head>
 
-<body data-page="dashboard" data-base="../">
+<body data-page="dashboard" data-base="../" class="admin-page dash-loading">
 
   <a class="skip-link" href="#main">تخطَّ إلى لوحة الإدارة</a>
 
@@ -42,11 +42,6 @@
           <li><a href="questions.html">الأسئلة والفتاوى</a></li>
           <li><a href="lectures.html">جدول المحاضرات</a></li>
           <li><a href="account.html">الحساب وكلمة المرور</a></li>
-          <li>
-            <button type="button" class="btn btn--danger-outline btn--sm" data-action="logout" style="margin-inline-start:var(--space-2);">
-              تسجيل الخروج
-            </button>
-          </li>
                   <li><a href="mushaf.html">المصحف الشريف</a></li>
                   <li><a href="../khutba">تطبيق خُطبة</a></li>
         </ul>
@@ -61,12 +56,12 @@
     <div class="container">
 
       <!-- ترويسة اللوحة -->
-      <header style="display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);flex-wrap:wrap;margin-block-end:var(--space-5);">
+      <header class="dash-intro">
         <div>
           <h1 style="font-size:var(--fs-xl);margin:0;">لوحة إدارة المحتوى</h1>
-          <p class="section-desc" style="margin:var(--space-1) 0 0;">إدارة المواد العلمية والتصنيفات والعناصر المستقبلية وفق الصلاحيات (RBAC).</p>
+          <p class="section-desc" style="margin:var(--space-1) 0 0;">كل ما تحتاجه لإدارة مواد الموقع وأسئلته من مكان واحد.</p>
         </div>
-        <div style="display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;">
+        <div class="dash-intro__actions">
           <a href="../index.html" class="btn btn--ghost btn--sm">
             <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
             الرئيسية
@@ -75,46 +70,33 @@
             <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             الحساب
           </a>
-          <button type="button" class="btn btn--danger-outline btn--sm" data-action="logout" id="dash-header-logout" aria-label="تسجيل الخروج من الجلسة">
-            <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-            تسجيل الخروج
-          </button>
         </div>
       </header>
 
+      <div class="dash-loading-card" id="dash-loading" role="status" aria-live="polite"><span class="dash-spinner" aria-hidden="true"></span> جارٍ تجهيز لوحة الإدارة حسب صلاحياتك…</div>
       <div class="dash-layout">
 
         <!-- التنقل الداخلي للوحة -->
-        <nav class="dash-nav" aria-label="أقسام لوحة الإدارة">
-          <div class="dash-user" style="display:flex;justify-content:space-between;align-items:center;gap:var(--space-2);">
+        <nav class="dash-nav" id="dash-drawer" aria-label="أقسام لوحة الإدارة">
+          <div class="dash-user">
             <div>
               <strong id="dash-user-name">—</strong>
               <span id="dash-user-role">—</span>
             </div>
-            <button type="button" class="btn btn--danger-outline btn--sm" data-action="logout" id="dash-sidebar-logout" title="تسجيل الخروج" aria-label="تسجيل الخروج" style="padding:4px 10px;font-size:12px;">
-              <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-              خروج
-            </button>
           </div>
           <ul id="dash-tabs">
-            <li><button type="button" data-tab="overview" aria-current="true"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg> نظرة عامة</button></li>
-            <li><button type="button" data-tab="content" data-content-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> إدارة المحتوى</button></li>
-            <li><button type="button" data-tab="editor" id="editor-tab-btn" data-content-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> إضافة / تعديل مادة</button></li>
-            <li><button type="button" data-tab="categories" data-categories-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg> التصنيفات</button></li>
-            <li><button type="button" data-tab="mushaf-playlist" data-manager-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg> قائمة تلاوة المصحف</button></li>
-            <li><button type="button" data-tab="users" data-admin-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> المستخدمون</button></li>
-            <li data-app-releases-only><a class="dash-tab-link" href="/admin/app-releases">إصدارات تطبيق خُطبة</a></li>
-            <li><button type="button" data-tab="roles" data-admin-only>الأدوار</button></li>
-            <li><button type="button" data-tab="audit" data-audit-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg> سجل العمليات</button></li>
-            <li><button type="button" data-tab="questions" data-questions-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> الأسئلة والفتاوى</button></li>
-            <li><button type="button" data-tab="lectures" data-manager-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> جدول المحاضرات</button></li>
-            <li style="margin-block-start:var(--space-3); border-block-start:1px solid var(--color-border); padding-block-start:var(--space-2);">
+<li class="dash-nav-group"><span>اليوم</span><ul><li><button type="button" data-tab="overview" aria-current="true"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg> اليوم</button></li><li><button type="button" data-tab="questions" data-questions-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> الأسئلة والفتاوى <span class="dash-count" data-pending-count hidden>0</span></button></li></ul></li>
+<li class="dash-nav-group"><span>المحتوى</span><ul><li><button type="button" data-tab="content" data-content-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg> المواد</button></li><li><button type="button" data-tab="editor" id="editor-tab-btn" data-content-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> إضافة مادة</button></li><li><button type="button" data-tab="categories" data-categories-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg> التصنيفات</button></li><li><button type="button" data-tab="mushaf-playlist" data-manager-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg> قائمة تلاوة المصحف</button></li></ul></li>
+<li class="dash-nav-group"><span>التفاعل</span><ul><li><button type="button" data-tab="lectures" data-manager-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> جدول المحاضرات</button></li></ul></li>
+<li class="dash-nav-group"><span>التطبيق</span><ul><li data-app-releases-only><a class="dash-tab-link" href="/admin/app-releases"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg> إصدارات تطبيق خُطبة</a></li></ul></li>
+<li class="dash-nav-group"><span>الإدارة</span><ul><li><button type="button" data-tab="users" data-admin-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg> المستخدمون والدعوات</button></li><li><button type="button" data-tab="roles" data-admin-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> الأدوار والصلاحيات</button></li><li><button type="button" data-tab="audit" data-audit-only><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg> سجل العمليات</button></li></ul></li>
+<li class="dash-nav-group"><span>الحساب</span><ul><li><a class="dash-tab-link" href="account.html"><svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> الحساب وكلمة المرور</a></li><li><a class="dash-tab-link" href="../index.html">عرض الموقع</a></li><li style="margin-block-start:var(--space-3); border-block-start:1px solid var(--color-border); padding-block-start:var(--space-2);">
               <button type="button" data-action="logout" id="dash-tabs-logout" style="color:var(--color-danger); font-weight:700;">
                 <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                 تسجيل الخروج
               </button>
-            </li>
-          </ul>
+            </li></ul></li>
+</ul>
         </nav>
 
         <!-- الحاويات -->
@@ -122,9 +104,9 @@
           <!-- ===== نظرة عامة ===== -->
           <section class="dash-panel" id="panel-overview" aria-hidden="false" aria-labelledby="panel-overview-title">
             <div class="dash-panel-head">
-              <h2 id="panel-overview-title">نظرة عامة</h2>
+              <h2 id="panel-overview-title">اليوم</h2>
             </div>
-            <div class="stat-grid" id="stat-grid">
+            <div id="overview-attention"></div><div class="overview-shortcuts" id="overview-shortcuts"></div><div class="stat-grid" id="stat-grid">
               <!-- تُملأ بالبطاقات عبر JS -->
             </div>
           </section>
@@ -134,8 +116,8 @@
               <h2 id="panel-questions-title">الأسئلة والفتاوى</h2>
             </div>
             <div class="qa-admin-tabs">
-              <button type="button" class="btn btn--primary btn--sm" data-question-tab="pending">معلقة</button>
-              <button type="button" class="btn btn--outline btn--sm" data-question-tab="answered">الأرشيف</button>
+              <button type="button" class="btn btn--primary btn--sm" data-question-tab="pending" aria-pressed="true">معلقة <span class="dash-count" data-pending-count hidden>0</span></button>
+              <button type="button" class="btn btn--outline btn--sm" data-question-tab="answered" aria-pressed="false">الأرشيف</button>
             </div>
             <div id="pending-questions-list" class="qa-list"></div>
             <div id="answered-questions-list" class="qa-list" hidden></div>
@@ -189,6 +171,7 @@
                 <tbody id="content-tbody"></tbody>
               </table>
             </div>
+            <button type="button" class="btn btn--outline content-load-more" id="content-load-more" hidden>تحميل المزيد من المواد</button>
           </section>
 
           <!-- ===== محرر المادة: إضافة / تعديل (FR-010 / FR-011 / AF-001) ===== -->
@@ -199,7 +182,7 @@
 
             <div class="alert alert--success" id="editor-alert" role="alert" aria-live="assertive" hidden></div>
 
-            <section class="admin-guide" aria-labelledby="admin-guide-title">
+            <details class="admin-guide"><summary class="admin-guide__summary">مساعدة: كيف أحصل على رابط الصوت أو PDF؟</summary><section aria-labelledby="admin-guide-title">
               <div class="admin-guide__head">
                 <div>
                   <p class="admin-guide__eyebrow">دليل الروابط المباشرة</p>
@@ -210,25 +193,25 @@
               <p class="admin-guide__intro">استخدم رابطًا عامًا مباشرًا؛ لا تستخدم رابط صفحة المعاينة. افتح القسم المناسب للاطلاع على الخطوات المصورة.</p>
               <div class="admin-guide__grid">
                 <details class="admin-guide__card">
-                  <summary>Internet Archive</summary>
+                  <summary>أرشيف الإنترنت</summary>
                   <ol class="admin-guide__steps">
-                    <li><img src="../assets/images/guide/step1.svg" alt="خطوة 1: فتح Internet Archive ورفع الملف" loading="lazy"><span>افتح Internet Archive، ارفع الملف، ثم املأ العنوان والوصف والبيانات المطلوبة.</span></li>
-                    <li><img src="../assets/images/guide/step2.svg" alt="خطوة 2: تعبئة بيانات الملف في Internet Archive" loading="lazy"><span>أكمل بيانات العنصر وانتظر انتهاء الرفع والمعالجة.</span></li>
-                    <li><img src="../assets/images/guide/step3.svg" alt="خطوة 3: فتح خيارات التنزيل في Internet Archive" loading="lazy"><span>افتح صفحة العنصر، مرر إلى <strong>Download Options</strong>، ثم اضغط بزر الماوس الأيمن على صيغة الملف المطلوبة.</span></li>
-                    <li><img src="../assets/images/guide/step4.svg" alt="خطوة 4: نسخ عنوان رابط الملف" loading="lazy"><span>اختر <strong>Copy link address</strong> والصق العنوان في حقل رابط الصوت أو PDF هنا.</span></li>
+                    <li><img src="../assets/images/guide/step1.svg" alt="خطوة 1: فتح أرشيف الإنترنت ورفع الملف" loading="lazy"><span>افتح أرشيف الإنترنت، ارفع الملف، ثم املأ العنوان والوصف والبيانات المطلوبة.</span></li>
+                    <li><img src="../assets/images/guide/step2.svg" alt="خطوة 2: تعبئة بيانات الملف في أرشيف الإنترنت" loading="lazy"><span>أكمل بيانات العنصر وانتظر انتهاء الرفع والمعالجة.</span></li>
+                    <li><img src="../assets/images/guide/step3.svg" alt="خطوة 3: فتح خيارات التنزيل في أرشيف الإنترنت" loading="lazy"><span>افتح صفحة العنصر، مرر إلى <strong>خيارات التنزيل</strong>، ثم اضغط بزر الماوس الأيمن على صيغة الملف المطلوبة.</span></li>
+                    <li><img src="../assets/images/guide/step4.svg" alt="خطوة 4: نسخ عنوان رابط الملف" loading="lazy"><span>اختر <strong>نسخ عنوان الرابط</strong> والصق العنوان في حقل رابط الصوت أو PDF هنا.</span></li>
                   </ol>
                 </details>
                 <details class="admin-guide__card">
-                  <summary>Google Drive</summary>
+                  <summary>قرص جوجل</summary>
                   <ol class="admin-guide__steps admin-guide__steps--drive">
-                    <li><span>ارفع الملف إلى Google Drive ثم اضغط عليه بزر الماوس الأيمن واختر <strong>Share</strong>.</span></li>
-                    <li><span>غيّر الصلاحية من <strong>Restricted</strong> إلى <strong>Anyone with the link</strong>، واجعل الدور Viewer.</span></li>
-                    <li><span>اضغط <strong>Copy link</strong> والصق الرابط في حقل الصوت أو PDF. سيحوّل النظام تلقائيًا رابط العرض إلى رابط تنزيل مباشر.</span></li>
+                    <li><span>ارفع الملف إلى قرص جوجل ثم اضغط عليه بزر الماوس الأيمن واختر <strong>مشاركة</strong>.</span></li>
+                    <li><span>غيّر الصلاحية من <strong>مقيّد</strong> إلى <strong>أي شخص لديه الرابط</strong>، واجعل الدور مشاهدة فقط.</span></li>
+                    <li><span>اضغط <strong>نسخ الرابط</strong> والصق الرابط في حقل الصوت أو PDF. سيحوّل النظام تلقائيًا رابط العرض إلى رابط تنزيل مباشر.</span></li>
                   </ol>
                   <p class="admin-guide__note">يجب أن يكون الملف عامًا؛ الروابط التي تتطلب تسجيل الدخول لن تعمل للمستخدمين.</p>
                 </details>
               </div>
-            </section>
+            </section></details>
 
             <form id="content-form" novalidate>
               <!-- حقل سري معلومة داخلياً -->
@@ -237,31 +220,32 @@
               <div class="editor-step is-active" data-editor-step="1">
                 <p class="editor-step__label">الخطوة 1 من 3: رفع الملفات الصوتية والمرفقات</p>
                 <div class="form-group">
-                  <label for="cf-audio">رابط الملف الصوتي الأساسي (Cloudflare R2)</label>
+                  <label for="cf-audio">رابط الملف الصوتي</label>
                   <input type="url" id="cf-audio" name="audioUrl" class="field" maxlength="2000" placeholder="https://media.mohamedalahadi.com/audio/...mp3" inputmode="url" aria-describedby="cf-audio-hint">
-                  <p class="hint" id="cf-audio-hint">اختر ملفًا صوتيًا لرفعه مباشرة إلى R2؛ سيُضاف الرابط فائق السرعة تلقائيًا دون حد الـ 90MB.</p>
+                  <p class="hint" id="cf-audio-hint">اختر ملفاً صوتياً من جهازك، وسيُرفع إلى مساحة تخزين الموقع ويُضاف رابطه تلقائياً. الحد الأقصى 500 ميغابايت.</p>
                   <div class="archive-upload-actions">
-                    <button type="button" class="btn btn--outline" id="cf-archive-upload">اختيار ملف صوتي ورفعه إلى R2</button>
-                    <span class="hint">رفع مباشر فائق السرعة إلى Cloudflare R2 (حتى 500 ميغابايت) مع تشغيل فوري وسرعة CDN عالمية.</span>
+                    <button type="button" class="btn btn--outline" id="cf-archive-upload">اختيار ملف صوتي ورفعه</button>
+                    <span class="hint">يمكنك أيضاً لصق رابط صوت مباشر في الحقل أعلاه.</span>
                   </div>
                   <p class="upload-status" id="cf-audio-upload-status" role="status" aria-live="polite" hidden></p>
                   <p class="field-error-msg" id="err-cf-audio"></p>
-                  <div id="ai-audio-box" class="ai-audio-box" hidden style="display: none !important;margin-top:.85rem;padding:1rem;border-radius:12px;background:rgba(200,157,84,.08);border:1px dashed var(--accent,#c89d54)">
+                  <div id="ai-audio-box" class="ai-audio-box" hidden style="margin-top:.85rem;padding:1rem;border-radius:12px;background:rgba(200,157,84,.08);border:1px dashed var(--accent,#c89d54)">
                     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;margin-bottom:.65rem"><strong style="color:var(--primary,#0f2137);font-size:.95rem">✨ المساعد الذكي (Gemini 2.5 Flash)</strong><span id="ai-audio-status" style="font-size:.85rem;color:var(--text-muted,#555)">ارفع الملف الصوتي أولاً لتوليد البيانات تلقائياً</span></div>
-                    <div style="display:flex;flex-wrap:wrap;gap:.5rem"><button type="button" id="btn-ai-full" class="btn btn--primary btn--sm" hidden style="display: none !important; flex:1 1 220px">✨ توليد العنوان والوصف + تفريغ النص الكامل (Markdown)</button><button type="button" id="btn-ai-meta" class="btn btn--outline btn--sm" hidden style="display: none !important; flex:1 1 180px">⚡ توليد العنوان والوصف والـ Tags فقط</button></div>
+                    <div style="display:flex;flex-wrap:wrap;gap:.5rem"><button type="button" id="btn-ai-full" class="btn btn--primary btn--sm" style="flex:1 1 220px">✨ توليد العنوان والوصف + تفريغ النص الكامل (Markdown)</button><button type="button" id="btn-ai-meta" class="btn btn--outline btn--sm" style="flex:1 1 180px">⚡ توليد العنوان والوصف والـ Tags فقط</button></div>
+                    <div style="margin-top:.6rem"><button type="button" id="btn-ai-health" class="btn btn--outline btn--sm">فحص مفتاح Gemini</button></div>
                   </div>
                 </div>
 
                 <div class="form-group">
                   <label for="cf-duration">المدة (بالثواني)</label>
-                  <input type="number" id="cf-duration" name="duration" class="field" min="0" step="1" aria-describedby="cf-duration-hint">
+                  <input type="number" id="cf-duration" name="duration" class="field" min="0" step="1" inputmode="numeric" aria-describedby="cf-duration-hint">
                   <p class="hint" id="cf-duration-hint" aria-live="polite">ستُحسب تلقائيًا عند إدخال رابط صوت مباشر، ويمكن تعديلها يدويًا عند تعذر القراءة.</p>
                 </div>
               <div class="form-group">
-                <label for="cf-pdf">رابط ملف PDF الأساسي (Cloudflare R2)</label>
+                <label for="cf-pdf">رابط ملف PDF</label>
                 <input type="url" id="cf-pdf" name="pdf" class="field" maxlength="2000" placeholder="https://media.mohamedalahadi.com/books/...pdf" inputmode="url">
-                <p class="hint">اختر ملف PDF لرفعه مباشرة إلى Cloudflare R2 دون قيود الحجم الضيقة.</p>
-                <button type="button" class="btn btn--outline" id="cf-archive-upload-pdf">اختيار PDF ورفعه إلى R2</button>
+                <p class="hint">اختر ملف PDF من جهازك، وسيُرفع إلى مساحة تخزين الموقع ويُضاف رابطه تلقائياً.</p>
+                <button type="button" class="btn btn--outline" id="cf-archive-upload-pdf">اختيار PDF ورفعه</button>
                 <p class="upload-status" id="cf-pdf-upload-status" role="status" aria-live="polite" hidden></p>
               </div>
 
@@ -277,7 +261,7 @@
                   <label for="cf-title">العنوان <span class="req">*</span></label>
                   <input type="text" id="cf-title" name="title" class="field" required aria-required="true" maxlength="150">
                   <p class="field-error-msg" id="err-cf-title">العنوان مطلوب.</p>
-                  <div id="ai-suggested-titles" class="ai-suggested-titles" hidden style="display: none !important;" aria-label="عناوين مقترحة"></div>
+                  <div id="ai-suggested-titles" class="ai-suggested-titles" hidden aria-label="عناوين مقترحة"></div>
                 </div>
                 <div class="form-group">
                   <label for="cf-author">المؤلف <span class="req">*</span></label>
@@ -325,10 +309,10 @@
 
               </div>
 
-              <div class="form-group">
-                <label for="cf-archive-url">رابط النسخة الاحتياطية (Internet Archive - SRS 23.2)</label>
+              <details class="advanced-options"><summary>خيارات متقدمة</summary><div class="form-group">
+                <label for="cf-archive-url">رابط النسخة الاحتياطية (أرشيف الإنترنت - SRS 23.2)</label>
                 <input type="url" id="cf-archive-url" name="archiveUrl" class="field" maxlength="2000" placeholder="https://archive.org/download/.../media.mp3" inputmode="url" aria-describedby="cf-archive-hint">
-                <p class="hint" id="cf-archive-hint">يُرفع الملف أولاً إلى Cloudflare R2. إذا تعذر R2، يحاول النظام حفظ الملفات حتى 90 ميغابايت في Internet Archive ويضع رابط الأرشيف هنا تلقائيًا.</p>
+                <p class="hint" id="cf-archive-hint">يُرفع الملف أولاً إلى Cloudflare R2. إذا تعذر R2، يحاول النظام حفظ الملفات حتى 90 ميغابايت في أرشيف الإنترنت ويضع رابط الأرشيف هنا تلقائيًا.</p>
               </div>
               <div class="editor-step__actions">
                 <button type="button" class="btn btn--outline" data-step-prev="2">السابق</button>
@@ -566,7 +550,15 @@
     </div>
   </main>
 
-  <!-- ===== نافذة تأكيد الجمل (Delete/Archive confirmations) ===== -->
+  <div class="dash-drawer-overlay" id="dash-drawer-overlay" hidden></div>
+  <nav class="dash-mobile-bar" aria-label="تنقل الإدارة السريع">
+    <button type="button" data-mobile-tab="overview" aria-current="true"><span aria-hidden="true">⌂</span>اليوم</button>
+    <button type="button" data-mobile-tab="content" data-content-only><span aria-hidden="true">▤</span>المواد</button>
+    <button type="button" class="dash-mobile-add" data-mobile-tab="editor" data-content-only aria-label="إضافة مادة"><span aria-hidden="true">＋</span>إضافة</button>
+    <button type="button" data-mobile-tab="questions" data-questions-only><span aria-hidden="true">؟</span>الأسئلة <b class="dash-count" data-pending-count hidden>0</b></button>
+    <button type="button" id="dash-more-btn" aria-expanded="false" aria-controls="dash-drawer"><span aria-hidden="true">☰</span>المزيد</button>
+  </nav>
+<!-- ===== نافذة تأكيد الجمل (Delete/Archive confirmations) ===== -->
   <div class="modal-backdrop" id="confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc">
     <div class="modal" tabindex="-1">
       <h3 id="modal-title">تأكيد الإجراء</h3>
@@ -592,12 +584,12 @@
           للدعم الفني: <a href="mailto:support@mohamedalahadi.com" style="color:var(--accent-color);">support@mohamedalahadi.com</a> |
           للتواصل: <a href="mailto:info@mohamedalahadi.com" style="color:var(--accent-color);">info@mohamedalahadi.com</a>
         </p>
-        <p style="direction:ltr;unicode-bidi:embed;font-size:var(--fs-xs);">Protected by RBAC · Audit Logging</p>
+        <p style="direction:ltr;unicode-bidi:embed;font-size:var(--fs-xs);">لوحة إدارة آمنة حسب الصلاحيات</p>
       </div>
     </div>
   </footer>
 
   <!-- التذييل -->
-  <script type="module" src="../assets/js/main.js?v=20261213-security-invites" defer></script>
+  <script type="module" src="../assets/js/main.js?v=20261213-admin-ux" defer></script>
 </body>
 </html>
