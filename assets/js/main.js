@@ -5298,6 +5298,7 @@ function initKhutbaFeedbackForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          category: $("#khutba-feedback-category")?.value || "أخرى / غير مذكورة",
           message,
           website_url: $("#khutba-feedback-website")?.value.trim() || "",
         }),

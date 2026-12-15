@@ -20,7 +20,7 @@
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="أبو بكر حافظ">
 <link rel="canonical" href="https://mohamedalahadi.com/khutba-feedback">
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-khutba-feedback-page">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-khutba-feedback-category">
   <link rel="icon" type="image/png" href="../assets/images/khutba-icon-navy-512.png">
 </head>
 <body data-page="khutba" data-base="../">
@@ -48,6 +48,21 @@
         <p>اكتب المشكلة التي واجهتك في التطبيق، وستصل إلى مطوّره أبي بكر حافظ.</p>
         <form id="khutba-feedback-form">
           <div class="form-group">
+            <label for="khutba-feedback-category">تصنيف المشكلة</label>
+            <select class="field" id="khutba-feedback-category">
+              <option value="مشكلة في تحميل التطبيق أو تثبيته">مشكلة في تحميل التطبيق أو تثبيته</option>
+              <option value="مشكلة في تشغيل التطبيق أو إغلاقه فجأة">مشكلة في تشغيل التطبيق أو إغلاقه فجأة</option>
+              <option value="مشكلة في الاستماع أو تشغيل الصوت">مشكلة في الاستماع أو تشغيل الصوت</option>
+              <option value="مشكلة في تحميل الخطب داخل التطبيق">مشكلة في تحميل الخطب داخل التطبيق</option>
+              <option value="مشكلة في البحث عن خطبة أو درس">مشكلة في البحث عن خطبة أو درس</option>
+              <option value="مشكلة في الإشعارات">مشكلة في الإشعارات</option>
+              <option value="بطء التطبيق أو تعليقه">بطء التطبيق أو تعليقه</option>
+              <option value="خطأ في المحتوى أو المعلومات">خطأ في المحتوى أو المعلومات</option>
+              <option value="اقتراح تحسين أو ميزة جديدة">اقتراح تحسين أو ميزة جديدة</option>
+              <option value="أخرى / غير مذكورة">أخرى / غير مذكورة</option>
+            </select>
+          </div>
+          <div class="form-group">
             <label for="khutba-feedback-message">ما المشكلة؟ <span aria-hidden="true">*</span></label>
             <textarea class="field" id="khutba-feedback-message" rows="6" minlength="10" maxlength="4000" required aria-describedby="khutba-feedback-guidance" placeholder="اشرح المشكلة التي واجهتك في التطبيق."></textarea>
             <p class="hint" id="khutba-feedback-guidance">لا تكتب كلمات المرور أو أي معلومات خاصة.</p>
@@ -63,6 +78,6 @@
       <a class="khutba-home" href="/khutba">العودة إلى صفحة التطبيق</a>
     </section>
   </main>
-  <script type="module" src="../assets/js/main.js?v=20261215-khutba-feedback-page"></script>
+  <script type="module" src="../assets/js/main.js?v=20261215-khutba-feedback-category"></script>
 </body>
 </html>

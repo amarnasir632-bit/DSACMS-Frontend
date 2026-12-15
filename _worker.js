@@ -149,7 +149,7 @@ async function ensureAppReleasesTable(db) {
   }
 }
 
-const APP_FEEDBACK_CATEGORIES = ["مشكلة تقنية", "اقتراح", "استفسار", "أخرى"];
+const APP_FEEDBACK_CATEGORIES = ["مشكلة في تحميل التطبيق أو تثبيته", "مشكلة في تشغيل التطبيق أو إغلاقه فجأة", "مشكلة في الاستماع أو تشغيل الصوت", "مشكلة في تحميل الخطب داخل التطبيق", "مشكلة في البحث عن خطبة أو درس", "مشكلة في الإشعارات", "بطء التطبيق أو تعليقه", "خطأ في المحتوى أو المعلومات", "اقتراح تحسين أو ميزة جديدة", "أخرى / غير مذكورة", "مشكلة تقنية", "اقتراح", "استفسار", "أخرى"];
 const APP_FEEDBACK_STATUSES = ["new", "read", "resolved", "archived"];
 
 async function ensureAppFeedbackTables(db) {
