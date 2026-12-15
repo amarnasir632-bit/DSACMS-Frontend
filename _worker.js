@@ -22,6 +22,7 @@ const PAGE_ALIASES = {
   "/account.html": "/pages/account.html",
   "/pages/account": "/pages/account.html",
   "/khutba": "/pages/khutba.html",
+  "/khutba-feedback": "/pages/khutba-feedback.html",
   "/admin/app-releases": "/pages/app-release-admin.html",
 };
 

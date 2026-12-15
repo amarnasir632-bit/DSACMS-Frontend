@@ -4028,7 +4028,8 @@ html[data-theme="dark"] .khutba-icon--dark { display: block; }
 }
 
 .khutba-feedback { margin: 2rem auto 1.5rem; padding: 1.25rem; max-width: 620px; text-align: start; border-block-start: 1px solid var(--color-border, #d4dce5); }
-.khutba-feedback h2 { color: var(--text-primary); font-size: 1.35rem; margin: .25rem 0 .5rem; text-align: center; }
+.khutba-feedback h1, .khutba-feedback h2 { color: var(--text-primary); font-size: 1.35rem; margin: .25rem 0 .5rem; text-align: center; }
+.khutba-feedback .btn { margin-block-start: 1rem; }
 .khutba-feedback > p { color: var(--text-secondary, #53657b); line-height: 1.9; text-align: center; }
 .khutba-feedback .btn { width: 100%; min-height: 48px; }
 .khutba-feedback-status { min-height: 1.8em; text-align: center; font-weight: 700; }

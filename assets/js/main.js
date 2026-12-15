@@ -5298,13 +5298,8 @@ function initKhutbaFeedbackForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: $("#khutba-feedback-name").value.trim(),
-          category: $("#khutba-feedback-category").value,
           message,
-          app_version: $("#khutba-feedback-version").value.trim(),
-          device_info: $("#khutba-feedback-device").value.trim(),
-          contact: $("#khutba-feedback-contact").value.trim(),
-          website_url: $("#khutba-feedback-website").value.trim(),
+          website_url: $("#khutba-feedback-website")?.value.trim() || "",
         }),
       });
       form.reset();
