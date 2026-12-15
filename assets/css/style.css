@@ -3982,6 +3982,7 @@ html[data-theme="dark"] .khutba-icon--dark { display: block; }
 .khutba-card h1 { color: var(--text-primary); font-size: clamp(2rem, 6vw, 3.2rem); margin: .4rem 0 1rem; line-height: 1.35; }
 .khutba-card h1 span { color: var(--accent-color); }
 .khutba-description { max-width: 34rem; margin: 0 auto; color: var(--text-secondary, #53657b); font-size: clamp(1.05rem, 3vw, 1.25rem); line-height: 1.9; }
+.khutba-developer { margin: 1rem auto 0; color: var(--accent-color); font-size: 1.05rem; font-weight: 700; line-height: 1.9; }
 .khutba-status { display: inline-flex; align-items: center; gap: .55rem; margin: 1.35rem 0 .6rem; padding: .55rem 1rem; color: var(--text-primary); background: var(--color-surface-muted, #eef1f4); border-radius: 999px; font-weight: 700; }
 .khutba-status span { width: .65rem; height: .65rem; border-radius: 50%; background: var(--accent-color); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 18%, transparent); }
 .khutba-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin: 1rem 0 .4rem; }
