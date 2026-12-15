@@ -1417,21 +1417,23 @@ async function handleApiRoute(request, env, url, context) {
 
       const key = `apps/khutba/${version}/${crypto.randomUUID()}.apk`;
       let streamedBytes = 0;
+      // R2 يرفض أي stream مجهول الطول؛ FixedLengthStream يعيد الطول المعلن بعد الفحص.
       const boundedBody = replayBody.pipeThrough(new TransformStream({
         transform(chunk, controller) {
           streamedBytes += chunk.byteLength;
           if (streamedBytes > APP_RELEASE_MAX_BYTES) throw new Error("APP_RELEASE_TOO_LARGE");
           controller.enqueue(chunk);
         },
-      }));
+      })).pipeThrough(new FixedLengthStream(size));
       try {
         await r2.put(key, boundedBody, { httpMetadata: { contentType: "application/vnd.android.package-archive", cacheControl: "public, max-age=31536000, immutable" } });
       } catch (uploadError) {
+        await r2.delete(key).catch(() => {});
         if (streamedBytes > APP_RELEASE_MAX_BYTES) {
-          await r2.delete(key).catch(() => {});
           return jsonResponse({ error: "الحد الأقصى لحجم APK هو 95 ميغابايت حالياً." }, 413, origin);
         }
-        throw uploadError;
+        console.error("app-release upload failed", uploadError);
+        return jsonResponse({ error: "تعذر حفظ ملف APK في التخزين؛ حاول مرة أخرى." }, 502, origin);
       }
       if (streamedBytes !== size) {
         await r2.delete(key).catch(() => {});
@@ -1518,13 +1520,14 @@ async function handleApiRoute(request, env, url, context) {
     const { prefix, stream } = await readUploadPrefix(request.body);
     if (!uploadSignatureOk(ext, prefix)) return jsonResponse({ error: "محتوى الملف لا يطابق صيغته المعلنة." }, 415, origin);
     let streamedBytes = 0;
-    const bounded = stream.pipeThrough(new TransformStream({
+    let bounded = stream.pipeThrough(new TransformStream({
       transform(chunk, controller) {
         streamedBytes += chunk.byteLength;
         if (streamedBytes > UPLOAD_MAX_BYTES) throw new Error("UPLOAD_TOO_LARGE");
         controller.enqueue(chunk);
       },
     }));
+    if (declaredSize > 0) bounded = bounded.pipeThrough(new FixedLengthStream(declaredSize));
     try {
       await r2.put(key, bounded, {
         httpMetadata: { contentType: UPLOAD_TYPES[ext][0], cacheControl: "public, max-age=2592000" },
