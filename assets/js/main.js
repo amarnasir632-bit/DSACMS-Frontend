@@ -5358,8 +5358,9 @@ async function initAppReleaseAdmin() {
         <div><dt>رقم الإصدار</dt><dd>${escapeHTML(item.version || "لم يُرفع إصدار بعد")}</dd></div>
         <div><dt>حجم الملف</dt><dd>${escapeHTML(formatReleaseSize(item.file_size))}</dd></div>
         <div><dt>آخر رفع</dt><dd>${escapeHTML(formatReleaseDate(item.uploaded_at))}</dd></div>
+        <div><dt>عدد التحميلات</dt><dd>${escapeHTML(String(Number(item.downloads || 0)))}</dd></div>
       </dl>
-      ${item.apk_url ? `<p class="app-release-file"><a href="${escapeHTML(item.apk_url)}" target="_blank" rel="noopener noreferrer">فتح ملف التطبيق الحالي</a></p>` : ""}
+      ${item.apk_url ? `<p class="app-release-file"><a href="${escapeHTML(item.apk_url)}?preview=1" target="_blank" rel="noopener noreferrer">فتح ملف التطبيق الحالي</a></p>` : ""}
       ${item.release_notes ? `<p class="app-release-notes">${escapeHTML(item.release_notes)}</p>` : ""}`;
     if (statusForm) {
       statusForm.elements.status.value = item.status || "coming_soon";

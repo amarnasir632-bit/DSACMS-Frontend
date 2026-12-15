@@ -138,9 +138,14 @@ async function ensureAppReleasesTable(db) {
     r2_key TEXT NOT NULL DEFAULT '',
     apk_url TEXT NOT NULL DEFAULT '',
     file_size INTEGER NOT NULL DEFAULT 0,
+    downloads INTEGER NOT NULL DEFAULT 0,
     uploaded_at TEXT,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`).run();
+  const columns = await db.prepare("PRAGMA table_info(app_releases)").all();
+  if (!(columns.results || []).some((column) => column.name === "downloads")) {
+    await db.prepare("ALTER TABLE app_releases ADD COLUMN downloads INTEGER NOT NULL DEFAULT 0").run();
+  }
 }
 
 function decodeHeaderValue(value) {
@@ -600,6 +605,7 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
       r2_key TEXT NOT NULL DEFAULT '',
       apk_url TEXT NOT NULL DEFAULT '',
       file_size INTEGER NOT NULL DEFAULT 0,
+      downloads INTEGER NOT NULL DEFAULT 0,
       uploaded_at TEXT,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
@@ -1345,8 +1351,8 @@ async function handleApiRoute(request, env, url, context) {
     await ensureAppReleasesTable(db);
 
     if (path === "/admin/app-release" && method === "GET") {
-      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
-      return jsonResponse(row || { status: "coming_soon", version: "", release_notes: "", r2_key: "", apk_url: "", file_size: 0, uploaded_at: null }, 200, origin);
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, downloads, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      return jsonResponse(row || { status: "coming_soon", version: "", release_notes: "", r2_key: "", apk_url: "", file_size: 0, downloads: 0, uploaded_at: null }, 200, origin);
     }
 
     if (path === "/admin/app-release" && method === "PATCH") {
@@ -1365,7 +1371,7 @@ async function handleApiRoute(request, env, url, context) {
           r2_key=excluded.r2_key, apk_url=excluded.apk_url, file_size=excluded.file_size, uploaded_at=excluded.uploaded_at, updated_at=datetime('now')`)
         .bind(status, version, notes, existing?.r2_key || "", existing?.apk_url || "", Number(existing?.file_size || 0), existing?.uploaded_at || null).run();
       await writeAuditLog(db, request, "UPDATE_APP_RELEASE", `${status}:${version}`);
-      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, downloads, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
       return jsonResponse(row, 200, origin);
     }
 
@@ -1447,7 +1453,7 @@ async function handleApiRoute(request, env, url, context) {
           r2_key=excluded.r2_key, apk_url=excluded.apk_url, file_size=excluded.file_size, uploaded_at=excluded.uploaded_at, updated_at=datetime('now')`)
         .bind(desiredStatus, version, releaseNotes, key, apkUrl, size, uploadedAt).run();
       await writeAuditLog(db, request, "UPLOAD_APP_RELEASE", `${version}:${size}`);
-      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
+      const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url, file_size, downloads, uploaded_at, updated_at FROM app_releases WHERE id = 1").first();
       return jsonResponse(row, 201, origin);
     }
 
@@ -1608,6 +1614,17 @@ async function handleApiRoute(request, env, url, context) {
     }
     const obj = method === "HEAD" ? meta : await r2.get(key, range ? { range } : {});
     if (!obj) return jsonResponse({ error: "الملف غير موجود في R2" }, 404, origin);
+    // عدّ تحميلات تطبيق خُطبة: طلب GET كامل (أو بدء نطاق من الصفر)، دون معاينة الإدارة.
+    const isAppDownload = /^apps\/khutba\/[A-Za-z0-9._+/-]+\.apk$/i.test(key)
+      && method === "GET" && (!range || range.offset === 0)
+      && url.searchParams.get("preview") !== "1";
+    if (isAppDownload && db) {
+      const countDownload = (async () => {
+        await ensureAppReleasesTable(db);
+        await db.prepare("UPDATE app_releases SET downloads = downloads + 1 WHERE id = 1").run();
+      })().catch(() => {});
+      if (context?.waitUntil) context.waitUntil(countDownload); else await countDownload;
+    }
     const headers = new Headers(corsHeaders(origin));
     const extName = (key.match(/\.([a-z0-9]+)$/i)?.[1] || "").toLowerCase();
     const mime = extName === "apk"
@@ -1616,7 +1633,7 @@ async function handleApiRoute(request, env, url, context) {
     headers.set("Content-Type", mime);
     headers.set("Content-Security-Policy", "sandbox");
     headers.set("Accept-Ranges", "bytes");
-    headers.set("Cache-Control", key.startsWith("media/") ? "public, max-age=2592000" : "public, max-age=86400");
+    headers.set("Cache-Control", key.startsWith("apps/khutba/") ? "private, no-store" : key.startsWith("media/") ? "public, max-age=2592000" : "public, max-age=86400");
     if (range) {
       const first = range.offset;
       const last = first + range.length - 1;
