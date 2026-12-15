@@ -2810,6 +2810,13 @@ async function handleApiRoute(request, env, url, context) {
       const forcedDraft = materialStatus === "published" && !hasPermission(creator, "content.publish");
       if (forcedDraft) materialStatus = "draft";
       const cType = b.content_type || b.contentType || b.type || (audioUrl ? "audio" : docUrl ? "book" : "article");
+      // منع تكرار المادة عند إعادة الحفظ بعد انقطاع الرد: العنوان نفسه مع رابط الملف نفسه.
+      const duplicate = await db.prepare(
+        `SELECT * FROM materials WHERE TRIM(title) = TRIM(?)
+         AND ((? != '' AND audio_url = ?) OR (? != '' AND document_url = ?) OR (? IS NOT NULL AND storage_key = ?))
+         ORDER BY id ASC LIMIT 1`
+      ).bind(b.title || "مادة جديدة", audioUrl || "", audioUrl || "", docUrl || "", docUrl || "", storageKey, storageKey).first();
+      if (duplicate) return jsonResponse({ ...duplicate, duplicate: true }, 200, origin);
       const res = await db
         .prepare(
           `INSERT INTO materials

@@ -3981,6 +3981,8 @@ async function initDashboard() {
   }
   updateStatusDescription();
   const archiveUploadButtons = [$("#cf-archive-upload"), $("#cf-archive-upload-pdf")].filter(Boolean);
+  let mediaUploadInProgress = false;
+  let materialSaveInProgress = false;
   const mediaFileInput = $("#cf-media-file");
   let selectedUploadTarget = "audio";
   function setUploadStatus(target, message, state = "") {
@@ -4020,11 +4022,23 @@ async function initDashboard() {
       } else if (file.type) {
         request.setRequestHeader("Content-Type", contentType || file.type);
       }
+      request.timeout = Math.min(2 * 60 * 60 * 1000, Math.max(10 * 60 * 1000, Math.ceil(file.size / (30 * 1024)) * 1000));
+      let lastProgressAt = Date.now();
+      let lastLoaded = 0;
+      const stallWatchdog = setInterval(() => {
+        if (Date.now() - lastProgressAt > 90000) {
+          clearInterval(stallWatchdog);
+          request.abort();
+        }
+      }, 10000);
+      const stopWatchdog = () => clearInterval(stallWatchdog);
       request.upload.addEventListener("progress", (event) => {
+        if (event.loaded !== lastLoaded) { lastLoaded = event.loaded; lastProgressAt = Date.now(); }
         if (event.lengthComputable) setUploadStatus(target, `جارٍ رفع الملف… ${Math.round(event.loaded / event.total * 100)}٪`, "loading");
       });
       request.upload.addEventListener("load", () => setUploadStatus(target, "اكتمل النقل؛ جارٍ التحقق من الحفظ…", "loading"));
       request.addEventListener("load", () => {
+        stopWatchdog();
         if (request.status >= 200 && request.status < 300) {
           let data = {};
           try {
@@ -4045,9 +4059,9 @@ async function initDashboard() {
         error.status = request.status;
         reject(error);
       });
-      request.addEventListener("error", () => reject(new Error("تعذر الاتصال بخدمة تخزين الملفات. تحقق من الاتصال وحاول مجدداً.")));
-      request.addEventListener("abort", () => reject(new Error("تم إلغاء رفع الملف.")));
-      request.addEventListener("timeout", () => reject(new Error("استغرق الرفع وقتاً أطول من المسموح. تحقق من الاتصال ثم أعد المحاولة.")));
+      request.addEventListener("error", () => { stopWatchdog(); reject(new Error("تعذر الاتصال بخدمة تخزين الملفات. تحقق من الاتصال وحاول مجدداً.")); });
+      request.addEventListener("abort", () => { stopWatchdog(); reject(new Error("توقف الرفع لأن الاتصال انقطع أو تعلّق. تحقق من الإنترنت ثم أعد المحاولة.")); });
+      request.addEventListener("timeout", () => { stopWatchdog(); reject(new Error("استغرق الرفع وقتاً أطول من المسموح. تحقق من الاتصال ثم أعد المحاولة.")); });
       request.send(file);
     });
   }
@@ -4073,7 +4087,10 @@ async function initDashboard() {
       }
       const button = archiveUploadButtons.find((item) => item.id === (isPdf ? "cf-archive-upload-pdf" : "cf-archive-upload"));
       const field = isPdf ? cfPdf : cfAudio;
-      if (button) button.disabled = true;
+      mediaUploadInProgress = true;
+      archiveUploadButtons.forEach((item) => { item.disabled = true; });
+      const previousSubmitText = cfSubmit?.textContent || "حفظ المادة";
+      if (cfSubmit) { cfSubmit.disabled = true; cfSubmit.textContent = "جارٍ رفع الملف… انتظر اكتماله"; }
       setUploadStatus(target, "جارٍ تجهيز رفع الملف…", "loading");
       try {
         const uploadPayload = {
@@ -4106,13 +4123,21 @@ async function initDashboard() {
           try {
             uploadedResult = await putFileWithProgress(prepared.uploadUrl, file, target, prepared.contentType, prepared.uploadToken);
           } catch (primaryError) {
-            if (!prepared.archiveUploadUrl || !prepared.archiveUploadToken) throw primaryError;
+            // قد يصل الملف إلى التخزين وينقطع الرد؛ التحقق أولاً يمنع رفع نسخة ثانية.
+            const alreadySaved = prepared.fileUrl
+              ? await fetch(prepared.fileUrl, { method: "HEAD" }).then((res) => res.ok).catch(() => false)
+              : false;
+            if (alreadySaved) {
+              uploadedResult = { ok: true, fileUrl: prepared.fileUrl, storageKey: prepared.storageKey };
+            } else if (!prepared.archiveUploadUrl || !prepared.archiveUploadToken) throw primaryError;
+            if (!alreadySaved) {
             if (file.size > Number(prepared.archiveMaxBytes || 0)) {
               throw new Error("تعذر الرفع الأساسي، والملف أكبر من حد النسخة الاحتياطية (90 ميغابايت).");
             }
             usedArchiveFallback = true;
             setUploadStatus(target, "تعذر الحفظ الأساسي؛ جارٍ حفظ نسخة احتياطية…", "loading");
             uploadedResult = await putFileWithProgress(prepared.archiveUploadUrl, file, target, prepared.contentType, prepared.archiveUploadToken);
+            }
           }
         }
         const resolvedFileUrl = uploadedResult?.fileUrl || prepared.fileUrl;
@@ -4136,7 +4161,9 @@ async function initDashboard() {
         console.error("Media upload failed", error);
         setUploadStatus(target, uploadErrorMessage(error), "error");
       } finally {
-        if (button) button.disabled = false;
+        mediaUploadInProgress = false;
+        archiveUploadButtons.forEach((item) => { item.disabled = false; });
+        if (cfSubmit && !materialSaveInProgress) { cfSubmit.disabled = false; cfSubmit.textContent = previousSubmitText; }
       }
     });
   }
@@ -4447,7 +4474,18 @@ async function initDashboard() {
   if (cfForm) {
     cfForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (cfSubmit) cfSubmit.disabled = true;
+      if (materialSaveInProgress) return;
+      if (mediaUploadInProgress) {
+        showToast("انتظر اكتمال رفع الملف أولاً، ثم احفظ المادة.", "error");
+        return;
+      }
+      materialSaveInProgress = true;
+      const previousSubmitText = cfSubmit?.textContent || "حفظ المادة";
+      if (cfSubmit) { cfSubmit.disabled = true; cfSubmit.textContent = "جارٍ حفظ المادة…"; }
+      const restoreSubmit = () => {
+        materialSaveInProgress = false;
+        if (cfSubmit) { cfSubmit.disabled = false; if (cfSubmit.textContent === "جارٍ حفظ المادة…") cfSubmit.textContent = previousSubmitText; }
+      };
       let ok = true;
       if (!cfTitle.value.trim()) { showFieldError("err-cf-title", cfTitle); ok = false; } else hideFieldError("err-cf-title", cfTitle);
       if (!cfAuthor.value.trim()) { showFieldError("err-cf-author", cfAuthor); ok = false; } else hideFieldError("err-cf-author", cfAuthor);
@@ -4460,7 +4498,7 @@ async function initDashboard() {
         ok = false;
       }
       if (!ok) {
-        if (cfSubmit) cfSubmit.disabled = false;
+        restoreSubmit();
         return;
       }
 
@@ -4473,7 +4511,7 @@ async function initDashboard() {
         "btn--primary"
       );
       if (!shouldSave) {
-        if (cfSubmit) cfSubmit.disabled = false;
+        restoreSubmit();
         return;
       }
 
@@ -4586,7 +4624,7 @@ async function initDashboard() {
         console.error("Unable to save material", error);
         showToast(error.message || "تعذر حفظ المادة أو رفع الملف. لم يتم اعتماد العملية.", "error");
       } finally {
-        if (cfSubmit) cfSubmit.disabled = false;
+        restoreSubmit();
       }
     });
   }
