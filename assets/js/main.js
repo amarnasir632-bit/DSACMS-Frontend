@@ -5371,9 +5371,70 @@ function initKhutbaFeedbackForm() {
   });
 }
 
+function starsHTML(rating) {
+  const value = Math.max(0, Math.min(5, Number(rating || 0)));
+  return value ? `<span class="khutba-review-stars" aria-label="التقييم ${value} من 5">${"★".repeat(value)}${"☆".repeat(5 - value)}</span>` : "";
+}
+
+async function initKhutbaReviews() {
+  const list = $("#khutba-reviews-list");
+  const form = $("#khutba-reviews-form");
+  if (!list || !form) return;
+  const summary = $("#khutba-reviews-summary");
+  try {
+    const data = await fetchApi("/app-reviews", { timeout: 12000 });
+    const items = Array.isArray(data?.items) ? data.items : [];
+    if (summary) summary.textContent = data.ratings_count
+      ? `متوسط التقييم ${data.average_rating} من 5، من ${data.ratings_count} تقييماً معتمداً.`
+      : "";
+    list.innerHTML = items.length ? items.map((item) => `
+      <article class="khutba-review">
+        <div class="khutba-review__head"><strong>${escapeHTML(item.name || "زائر")}</strong>${starsHTML(item.rating)}</div>
+        <p>${escapeHTML(item.message || "")}</p>
+        ${item.answer ? `<div class="khutba-review__answer"><strong>رد المطوّر:</strong><p>${escapeHTML(item.answer)}</p></div>` : ""}
+      </article>`).join("")
+      : '<p class="khutba-reviews-empty">لا توجد أسئلة أو تقييمات معتمدة بعد. كن أول من يشارك.</p>';
+  } catch (_) {
+    list.innerHTML = '<p class="khutba-reviews-empty">تعذر تحميل الأسئلة والتقييمات حالياً.</p>';
+  }
+  const kind = $("#khutba-reviews-kind");
+  const ratingWrap = $("#khutba-reviews-rating-wrap");
+  kind?.addEventListener("change", () => { if (ratingWrap) ratingWrap.hidden = kind.value !== "rating"; });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = $("#khutba-reviews-submit");
+    const status = $("#khutba-reviews-status");
+    const message = $("#khutba-reviews-message").value.trim();
+    if (message.length < 5) { status.textContent = "اكتب سؤالك أو تقييمك في 5 أحرف على الأقل."; return; }
+    submit.disabled = true;
+    status.textContent = "جارٍ إرسال مشاركتك…";
+    try {
+      await fetchApi("/app-reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: kind?.value || "question",
+          rating: kind?.value === "rating" ? Number($("#khutba-reviews-rating")?.value || 5) : null,
+          name: $("#khutba-reviews-name")?.value.trim() || "",
+          message,
+          website_url: $("#khutba-reviews-website")?.value.trim() || "",
+        }),
+      });
+      form.reset();
+      if (ratingWrap) ratingWrap.hidden = true;
+      status.textContent = "تم استلام مشاركتك، وستظهر بعد مراجعة الإدارة. جزاك الله خيراً.";
+    } catch (error) {
+      status.textContent = error.detail || error.message || "تعذر إرسال المشاركة حالياً. حاول لاحقاً.";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 async function initKhutbaPage() {
   initPageThemeToggle();
   initKhutbaFeedbackForm();
+  initKhutbaReviews();
   const download = $("#khutba-download");
   const version = $("#khutba-release-version");
   const error = $("#khutba-release-error");
@@ -5528,6 +5589,71 @@ async function initAppReleaseAdmin() {
     }
   });
   loadFeedback();
+  const reviewsList = $("#app-reviews-list");
+  const reviewsSummary = $("#app-reviews-summary");
+  const reviewStatusLabels = { pending: "بانتظار المراجعة", approved: "معتمدة وظاهرة", rejected: "مرفوضة" };
+  const loadReviews = async () => {
+    if (!reviewsList) return;
+    try {
+      const data = await fetchApi("/admin/app-reviews");
+      const items = Array.isArray(data?.items) ? data.items : [];
+      reviewsList.setAttribute("aria-busy", "false");
+      if (reviewsSummary) reviewsSummary.textContent = items.length
+        ? `إجمالي المشاركات: ${Number(data.total || items.length)}، وبانتظار المراجعة: ${Number(data.pending_count || 0)}.`
+        : "لا توجد أسئلة أو تقييمات مرسلة حتى الآن.";
+      reviewsList.innerHTML = items.length ? items.map((item) => `
+        <article class="app-feedback-item">
+          <div class="app-feedback-item__head">
+            <strong>${escapeHTML(item.name || "زائر")} — ${item.kind === "rating" ? "تقييم" : "سؤال"} ${item.rating ? "★".repeat(Number(item.rating)) : ""}</strong>
+            <span class="badge ${item.status === "pending" ? "badge--active" : "badge--inactive"}">${escapeHTML(reviewStatusLabels[item.status] || item.status || "")}</span>
+          </div>
+          <p class="app-feedback-item__message">${escapeHTML(item.message || "")}</p>
+          <div class="form-group">
+            <label for="app-review-answer-${escapeHTML(item.id)}">رد المطوّر (اختياري)</label>
+            <textarea class="field" id="app-review-answer-${escapeHTML(item.id)}" rows="2" maxlength="2000">${escapeHTML(item.answer || "")}</textarea>
+          </div>
+          <div class="app-feedback-item__actions">
+            ${item.status !== "approved" ? `<button type="button" class="btn btn--primary btn--sm" data-review-status="approved" data-review-id="${escapeHTML(item.id)}">اعتماد ونشر</button>` : ""}
+            ${item.status !== "rejected" ? `<button type="button" class="btn btn--outline btn--sm" data-review-status="rejected" data-review-id="${escapeHTML(item.id)}">رفض</button>` : ""}
+            <button type="button" class="btn btn--danger-outline btn--sm" data-review-delete="${escapeHTML(item.id)}">حذف</button>
+          </div>
+        </article>`).join("") : '<p class="app-feedback-empty">ستظهر هنا أسئلة المستخدمين وتقييماتهم لمراجعتها قبل النشر.</p>';
+    } catch (error) {
+      reviewsList.setAttribute("aria-busy", "false");
+      if (reviewsSummary) reviewsSummary.textContent = "تعذر تحميل الأسئلة والتقييمات.";
+      console.error("Unable to load app reviews", error);
+    }
+  };
+  reviewsList?.addEventListener("click", async (event) => {
+    const statusButton = event.target.closest("[data-review-status]");
+    const deleteButton = event.target.closest("[data-review-delete]");
+    const button = statusButton || deleteButton;
+    if (!button) return;
+    const id = statusButton?.dataset.reviewId || deleteButton?.dataset.reviewDelete;
+    if (deleteButton && !window.confirm("هل تريد حذف هذه المشاركة نهائياً؟")) return;
+    button.disabled = true;
+    try {
+      if (deleteButton) {
+        await fetchApi(`/admin/app-reviews/${encodeURIComponent(id)}`, { method: "DELETE" });
+        showNotice("تم حذف المشاركة.");
+      } else {
+        await fetchApi(`/admin/app-reviews/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: statusButton.dataset.reviewStatus,
+            answer: document.getElementById(`app-review-answer-${id}`)?.value.trim() || "",
+          }),
+        });
+        showNotice(statusButton.dataset.reviewStatus === "approved" ? "تم اعتماد المشاركة ونشرها." : "تم رفض المشاركة.");
+      }
+      await loadReviews();
+    } catch (error) {
+      button.disabled = false;
+      showNotice(error.message || "تعذر تحديث المشاركة.", true);
+    }
+  });
+  loadReviews();
   const render = (item) => {
     release = item;
     const published = item.status === "published";

@@ -179,6 +179,23 @@ async function ensureAppFeedbackTables(db) {
   if (!names.has("image_size")) await db.prepare("ALTER TABLE app_feedback ADD COLUMN image_size INTEGER NOT NULL DEFAULT 0").run();
 }
 
+async function ensureAppReviewsTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS app_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL DEFAULT 'question' CHECK (kind IN ('question','rating')),
+    name TEXT NOT NULL DEFAULT 'زائر',
+    rating INTEGER,
+    message TEXT NOT NULL,
+    answer TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    content_hash TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_app_reviews_status ON app_reviews(status, id DESC)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_app_reviews_hash ON app_reviews(content_hash)").run();
+}
+
 const APP_FEEDBACK_IMAGE_TYPES = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
 };
@@ -1479,6 +1496,101 @@ async function handleApiRoute(request, env, url, context) {
       throw error;
     }
     return jsonResponse({ ok: true, id: String(result.meta.last_row_id), has_image: Boolean(imageKey) }, 201, origin);
+  }
+
+  if (path === "/app-reviews" && (method === "GET" || method === "POST")) {
+    if (!db) return jsonResponse({ error: "خدمة الأسئلة والتقييمات غير متاحة حالياً." }, 503, origin);
+    await ensureAppReviewsTable(db);
+    if (method === "GET") {
+      const { results = [] } = await db.prepare(
+        "SELECT id, kind, name, rating, message, answer, created_at FROM app_reviews WHERE status = 'approved' ORDER BY id DESC LIMIT 100"
+      ).all();
+      const agg = await db.prepare(
+        "SELECT COUNT(*) AS ratings, AVG(rating) AS average FROM app_reviews WHERE status = 'approved' AND kind = 'rating' AND rating IS NOT NULL"
+      ).first();
+      return jsonResponse({ items: results.map((r) => ({ ...r, id: String(r.id) })),
+        ratings_count: Number(agg?.ratings || 0),
+        average_rating: agg?.average ? Math.round(Number(agg.average) * 10) / 10 : null }, 200, origin);
+    }
+    const body = await request.json().catch(() => ({}));
+    if (String(body.website_url || "").trim()) return jsonResponse({ error: "تعذر إرسال المشاركة." }, 400, origin);
+    const kind = body.kind === "rating" ? "rating" : "question";
+    const message = String(body.message || "").trim();
+    if (message.length < 5 || message.length > 2000) {
+      return jsonResponse({ error: "اكتب سؤالك أو تقييمك في 5 إلى 2000 حرف." }, 400, origin);
+    }
+    if (/(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|io|me|info|xyz|top|site|online)\b)/i.test(message)) {
+      return jsonResponse({ error: "لا يُسمح بإضافة روابط في الأسئلة والتقييمات." }, 400, origin);
+    }
+    let rating = null;
+    if (kind === "rating") {
+      rating = Number(body.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        return jsonResponse({ error: "اختر تقييماً من نجمة إلى خمس نجوم." }, 400, origin);
+      }
+    }
+    const contentHash = await sha256Hex(`app-review:${kind}:${message.toLowerCase().replace(/\s+/g, " ")}`);
+    const duplicate = await db.prepare(
+      "SELECT id FROM app_reviews WHERE content_hash = ? AND status IN ('pending','approved') LIMIT 1"
+    ).bind(contentHash).first();
+    if (duplicate) return jsonResponse({ error: "هذه المشاركة مرسلة من قبل." }, 409, origin);
+    await ensureAppFeedbackTables(db);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const ipHash = await sha256Hex(`app-review:${clientIp}`);
+    const slot = await db.prepare(
+      `INSERT INTO app_feedback_rate_limits (ip_hash, last_submitted_at)
+       VALUES (?, unixepoch())
+       ON CONFLICT (ip_hash) DO UPDATE SET last_submitted_at = unixepoch()
+       WHERE app_feedback_rate_limits.last_submitted_at <= unixepoch() - 60
+       RETURNING last_submitted_at`
+    ).bind(ipHash).first();
+    if (!slot) return jsonResponse({ error: "يمكنك إرسال مشاركة جديدة بعد دقيقة." }, 429, origin);
+    const result = await db.prepare(
+      "INSERT INTO app_reviews (kind, name, rating, message, content_hash) VALUES (?, ?, ?, ?, ?)"
+    ).bind(kind, String(body.name || "زائر").trim().slice(0, 80) || "زائر", rating, message, contentHash).run();
+    return jsonResponse({ ok: true, id: String(result.meta.last_row_id), status: "pending" }, 201, origin);
+  }
+
+  if (path === "/admin/app-reviews" || /^\/admin\/app-reviews\/\d+$/.test(path)) {
+    if (!db) return jsonResponse({ error: "خدمة الأسئلة والتقييمات غير متاحة حالياً." }, 503, origin);
+    const actor = await getD1SessionUser(db, request).catch(() => null);
+    if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
+    if (!hasPermission(actor, "app_releases.manage")) {
+      return jsonResponse({ error: "ليس لديك صلاحية مراجعة أسئلة التطبيق وتقييماته." }, 403, origin);
+    }
+    await ensureAppReviewsTable(db);
+    if (path === "/admin/app-reviews" && method === "GET") {
+      const { results = [] } = await db.prepare(
+        "SELECT id, kind, name, rating, message, answer, status, created_at, updated_at FROM app_reviews ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, id DESC LIMIT 200"
+      ).all();
+      const counts = await db.prepare(
+        "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count FROM app_reviews"
+      ).first();
+      return jsonResponse({ items: results.map((r) => ({ ...r, id: String(r.id) })),
+        total: Number(counts?.total || 0), pending_count: Number(counts?.pending_count || 0) }, 200, origin);
+    }
+    const reviewId = path.split("/")[3];
+    if (method === "PATCH") {
+      const body = await request.json().catch(() => ({}));
+      const status = String(body.status || "");
+      if (!["pending", "approved", "rejected"].includes(status)) {
+        return jsonResponse({ error: "حالة المشاركة غير معروفة." }, 400, origin);
+      }
+      const answer = String(body.answer || "").trim().slice(0, 2000);
+      const result = await db.prepare(
+        "UPDATE app_reviews SET status = ?, answer = ?, updated_at = datetime('now') WHERE id = ?"
+      ).bind(status, answer, reviewId).run();
+      if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "المشاركة غير موجودة." }, 404, origin);
+      await writeAuditLog(db, request, "UPDATE_APP_REVIEW", `${reviewId}:${status}`);
+      return jsonResponse({ ok: true, id: reviewId, status }, 200, origin);
+    }
+    if (method === "DELETE") {
+      const result = await db.prepare("DELETE FROM app_reviews WHERE id = ?").bind(reviewId).run();
+      if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "المشاركة غير موجودة." }, 404, origin);
+      await writeAuditLog(db, request, "DELETE_APP_REVIEW", reviewId);
+      return jsonResponse({ ok: true, id: reviewId }, 200, origin);
+    }
+    return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
   }
 
   if (path === "/admin/app-feedback" || /^\/admin\/app-feedback\/\d+(\/image)?$/.test(path)) {
