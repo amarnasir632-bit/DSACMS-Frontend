@@ -5279,8 +5279,48 @@ function initPageThemeToggle() {
   sync();
 }
 
+function initKhutbaFeedbackForm() {
+  const form = $("#khutba-feedback-form");
+  if (!form) return;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = $("#khutba-feedback-submit");
+    const status = $("#khutba-feedback-status");
+    const message = $("#khutba-feedback-message").value.trim();
+    if (message.length < 10) {
+      status.textContent = "اكتب المشكلة أو الملاحظة في 10 أحرف على الأقل.";
+      return;
+    }
+    submit.disabled = true;
+    status.textContent = "جارٍ إرسال الملاحظة…";
+    try {
+      await fetchApi("/app-feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("#khutba-feedback-name").value.trim(),
+          category: $("#khutba-feedback-category").value,
+          message,
+          app_version: $("#khutba-feedback-version").value.trim(),
+          device_info: $("#khutba-feedback-device").value.trim(),
+          contact: $("#khutba-feedback-contact").value.trim(),
+          website_url: $("#khutba-feedback-website").value.trim(),
+        }),
+      });
+      form.reset();
+      status.textContent = "تم استلام ملاحظتك، وستصل إلى مطوّر التطبيق. جزاك الله خيراً.";
+    } catch (error) {
+      console.error("Unable to submit app feedback", error);
+      status.textContent = error.detail || error.message || "تعذر إرسال الملاحظة حالياً. تحقق من اتصالك وحاول لاحقاً.";
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 async function initKhutbaPage() {
   initPageThemeToggle();
+  initKhutbaFeedbackForm();
   const download = $("#khutba-download");
   const version = $("#khutba-release-version");
   const notes = $("#khutba-release-notes");
@@ -5348,6 +5388,78 @@ async function initAppReleaseAdmin() {
     notice.hidden = false;
     notice.classList.toggle("app-release-notice--error", isError);
   };
+  const feedbackList = $("#app-feedback-list");
+  const feedbackSummary = $("#app-feedback-summary");
+  const feedbackStatusLabels = { new: "جديدة", read: "مقروءة", resolved: "تم حلها", archived: "مؤرشفة" };
+  const renderFeedback = (data) => {
+    if (!feedbackList) return;
+    const items = Array.isArray(data?.items) ? data.items : [];
+    feedbackList.setAttribute("aria-busy", "false");
+    if (feedbackSummary) {
+      feedbackSummary.textContent = items.length
+        ? `إجمالي الملاحظات: ${Number(data.total || items.length)}، والجديدة منها: ${Number(data.new_count || 0)}.`
+        : "لا توجد ملاحظات مرسلة حتى الآن.";
+    }
+    feedbackList.innerHTML = items.length ? items.map((item) => `
+      <article class="app-feedback-item">
+        <div class="app-feedback-item__head">
+          <strong>${escapeHTML(item.category || "ملاحظة")}</strong>
+          <span class="badge ${item.status === "new" ? "badge--active" : "badge--inactive"}">${escapeHTML(feedbackStatusLabels[item.status] || item.status || "")}</span>
+        </div>
+        <p class="app-feedback-item__message">${escapeHTML(item.message || "")}</p>
+        <dl class="app-feedback-item__facts">
+          <div><dt>المرسل</dt><dd>${escapeHTML(item.name || "زائر")}</dd></div>
+          <div><dt>التاريخ</dt><dd>${escapeHTML(formatReleaseDate(item.created_at))}</dd></div>
+          ${item.app_version ? `<div><dt>إصدار التطبيق</dt><dd>${escapeHTML(item.app_version)}</dd></div>` : ""}
+          ${item.device_info ? `<div><dt>الجهاز</dt><dd>${escapeHTML(item.device_info)}</dd></div>` : ""}
+          ${item.contact ? `<div><dt>وسيلة التواصل</dt><dd>${escapeHTML(item.contact)}</dd></div>` : ""}
+        </dl>
+        <div class="app-feedback-item__actions">
+          ${item.status !== "read" ? `<button type="button" class="btn btn--outline btn--sm" data-feedback-status="read" data-feedback-id="${escapeHTML(item.id)}">تعليم كمقروءة</button>` : ""}
+          ${item.status !== "resolved" ? `<button type="button" class="btn btn--outline btn--sm" data-feedback-status="resolved" data-feedback-id="${escapeHTML(item.id)}">تم حلها</button>` : ""}
+          ${item.status !== "archived" ? `<button type="button" class="btn btn--outline btn--sm" data-feedback-status="archived" data-feedback-id="${escapeHTML(item.id)}">أرشفة</button>` : ""}
+          <button type="button" class="btn btn--danger-outline btn--sm" data-feedback-delete="${escapeHTML(item.id)}">حذف</button>
+        </div>
+      </article>`).join("") : '<p class="app-feedback-empty">ستظهر هنا ملاحظات زوار صفحة التطبيق وشكاواهم.</p>';
+  };
+  const loadFeedback = async () => {
+    if (!feedbackList) return;
+    try {
+      renderFeedback(await fetchApi("/admin/app-feedback"));
+    } catch (error) {
+      feedbackList.setAttribute("aria-busy", "false");
+      if (feedbackSummary) feedbackSummary.textContent = "تعذر تحميل ملاحظات المستخدمين.";
+      feedbackList.innerHTML = '<p class="app-release-load-error">تعذر تحميل الملاحظات حالياً.</p>';
+      console.error("Unable to load app feedback", error);
+    }
+  };
+  feedbackList?.addEventListener("click", async (event) => {
+    const statusButton = event.target.closest("[data-feedback-status]");
+    const deleteButton = event.target.closest("[data-feedback-delete]");
+    const button = statusButton || deleteButton;
+    if (!button) return;
+    const id = statusButton?.dataset.feedbackId || deleteButton?.dataset.feedbackDelete;
+    if (deleteButton && !window.confirm("هل تريد حذف هذه الملاحظة نهائياً؟")) return;
+    button.disabled = true;
+    try {
+      if (deleteButton) {
+        await fetchApi(`/admin/app-feedback/${encodeURIComponent(id)}`, { method: "DELETE" });
+        showNotice("تم حذف الملاحظة.");
+      } else {
+        await fetchApi(`/admin/app-feedback/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: statusButton.dataset.feedbackStatus }),
+        });
+        showNotice("تم تحديث حالة الملاحظة.");
+      }
+      await loadFeedback();
+    } catch (error) {
+      button.disabled = false;
+      showNotice(error.message || "تعذر تحديث الملاحظة.", true);
+    }
+  });
+  loadFeedback();
   const render = (item) => {
     release = item;
     const published = item.status === "published";

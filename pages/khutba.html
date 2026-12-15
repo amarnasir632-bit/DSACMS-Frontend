@@ -20,7 +20,7 @@
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="أبو بكر حافظ">
 <link rel="canonical" href="https://mohamedalahadi.com/khutba">
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-bakri-credit">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-app-feedback">
   <link rel="icon" type="image/png" href="../assets/images/khutba-icon-navy-512.png">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"WebPage","name":"تطبيق خُطبة — قريباً","url":"https://mohamedalahadi.com/khutba","inLanguage":"ar","description":"صفحة تعريفية بتطبيق خُطبة لخطب ودروس الشيخ محمد أحمد الهادي الكرّار الصوتية، وهو قيد التطوير والاختبار.","author":{"@type":"Person","name":"أبو بكر حافظ","description":"مطوّر تطبيق خُطبة"},"isPartOf":{"@type":"WebSite","name":"المكتبة العلمية والصوتية للشيخ محمد أحمد الهادي الكرار","url":"https://mohamedalahadi.com/"}}
@@ -62,9 +62,55 @@
         <h2>جرّب النسخة التجريبية</h2>
         <p>انضم إلى قناة تلجرام لتكون من أوائل المجرّبين، وتصلك النسخة التجريبية فور جاهزيتها.</p>
       </div>
+      <section class="khutba-feedback" aria-labelledby="khutba-feedback-title">
+        <h2 id="khutba-feedback-title">ملاحظاتكم على التطبيق</h2>
+        <p>التطبيق ما يزال في إصداراته الأولى وقيد التطوير، فقد تظهر بعض المشكلات. إذا واجهتكم مشكلة أو كانت لديكم ملاحظة، فاكتبوها هنا وستصل إلى مطوّر التطبيق أبي بكر حافظ.</p>
+        <form id="khutba-feedback-form">
+          <div class="app-release-form-grid">
+            <div class="form-group">
+              <label for="khutba-feedback-name">الاسم <span>(اختياري)</span></label>
+              <input class="field" id="khutba-feedback-name" maxlength="120" autocomplete="name">
+            </div>
+            <div class="form-group">
+              <label for="khutba-feedback-category">نوع الملاحظة</label>
+              <select class="field" id="khutba-feedback-category">
+                <option value="مشكلة تقنية">مشكلة تقنية</option>
+                <option value="اقتراح">اقتراح</option>
+                <option value="استفسار">استفسار</option>
+                <option value="أخرى">أخرى</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="khutba-feedback-message">المشكلة أو الملاحظة <span aria-hidden="true">*</span></label>
+            <textarea class="field" id="khutba-feedback-message" rows="5" minlength="10" maxlength="4000" required aria-describedby="khutba-feedback-guidance" placeholder="اشرح ما حدث، ومتى ظهرت المشكلة، والخطوات التي أدت إليها إن أمكن."></textarea>
+            <p class="hint" id="khutba-feedback-guidance">الحد الأدنى 10 أحرف. لا تكتب كلمات المرور أو أي معلومات خاصة.</p>
+          </div>
+          <div class="app-release-form-grid">
+            <div class="form-group">
+              <label for="khutba-feedback-version">إصدار التطبيق <span>(اختياري)</span></label>
+              <input class="field" id="khutba-feedback-version" maxlength="40" placeholder="مثال: 2.0.0">
+            </div>
+            <div class="form-group">
+              <label for="khutba-feedback-device">الجهاز وإصدار أندرويد <span>(اختياري)</span></label>
+              <input class="field" id="khutba-feedback-device" maxlength="160" placeholder="مثال: سامسونج، أندرويد 14">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="khutba-feedback-contact">وسيلة تواصل للرد <span>(اختياري)</span></label>
+            <input class="field" id="khutba-feedback-contact" maxlength="160" autocomplete="email" placeholder="البريد الإلكتروني أو رقم الهاتف">
+          </div>
+          <div class="qa-honeypot" aria-hidden="true">
+            <label for="khutba-feedback-website">موقعك</label>
+            <input id="khutba-feedback-website" name="website_url" tabindex="-1" autocomplete="off">
+          </div>
+          <button type="submit" class="btn btn--primary" id="khutba-feedback-submit">إرسال الملاحظة إلى المطوّر</button>
+          <p class="hint khutba-feedback-status" id="khutba-feedback-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
       <a class="khutba-home" href="../index.html">العودة إلى الموقع</a>
     </section>
   </main>
-  <script type="module" src="../assets/js/main.js?v=20261213-security-invites"></script>
+  <script type="module" src="../assets/js/main.js?v=20261215-app-feedback"></script>
 </body>
 </html>

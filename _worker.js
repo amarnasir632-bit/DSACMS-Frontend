@@ -148,6 +148,28 @@ async function ensureAppReleasesTable(db) {
   }
 }
 
+const APP_FEEDBACK_CATEGORIES = ["مشكلة تقنية", "اقتراح", "استفسار", "أخرى"];
+const APP_FEEDBACK_STATUSES = ["new", "read", "resolved", "archived"];
+
+async function ensureAppFeedbackTables(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS app_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT 'زائر',
+    contact TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'مشكلة تقنية',
+    message TEXT NOT NULL,
+    app_version TEXT NOT NULL DEFAULT '',
+    device_info TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved', 'archived')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS app_feedback_rate_limits (
+    ip_hash TEXT PRIMARY KEY,
+    last_submitted_at INTEGER NOT NULL
+  )`).run();
+}
+
 function decodeHeaderValue(value) {
   const raw = String(value || "").trim();
   const prefix = "dsacms-utf8-base64:";
@@ -608,6 +630,22 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
       downloads INTEGER NOT NULL DEFAULT 0,
       uploaded_at TEXT,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL DEFAULT 'زائر',
+      contact TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'مشكلة تقنية',
+      message TEXT NOT NULL,
+      app_version TEXT NOT NULL DEFAULT '',
+      device_info TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved', 'archived')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_feedback_rate_limits (
+      ip_hash TEXT PRIMARY KEY,
+      last_submitted_at INTEGER NOT NULL
     )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS lectures (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1339,6 +1377,88 @@ async function handleApiRoute(request, env, url, context) {
     const row = await db.prepare("SELECT status, version, release_notes, r2_key, apk_url FROM app_releases WHERE id = 1").first();
     const objectExists = Boolean(row?.r2_key && r2 && await r2.head(row.r2_key));
     return jsonResponse(publicRelease(row, objectExists), 200, origin);
+  }
+
+  if (path === "/app-feedback" && method === "POST") {
+    if (!db) return jsonResponse({ error: "خدمة استقبال الملاحظات غير متاحة حالياً." }, 503, origin);
+    const body = await request.json().catch(() => ({}));
+    if (String(body.website_url || "").trim()) return jsonResponse({ error: "تعذر إرسال الملاحظة." }, 400, origin);
+    const message = String(body.message || "").trim();
+    if (message.length < 10 || message.length > 4000) {
+      return jsonResponse({ error: "اكتب المشكلة أو الملاحظة في 10 إلى 4000 حرف." }, 400, origin);
+    }
+    const category = APP_FEEDBACK_CATEGORIES.includes(String(body.category || ""))
+      ? String(body.category) : "مشكلة تقنية";
+    await ensureAppFeedbackTables(db);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const ipHash = await sha256Hex(`app-feedback:${clientIp}`);
+    const slot = await db.prepare(
+      `INSERT INTO app_feedback_rate_limits (ip_hash, last_submitted_at)
+       VALUES (?, unixepoch())
+       ON CONFLICT (ip_hash) DO UPDATE SET last_submitted_at = unixepoch()
+       WHERE app_feedback_rate_limits.last_submitted_at <= unixepoch() - 60
+       RETURNING last_submitted_at`
+    ).bind(ipHash).first();
+    if (!slot) {
+      const previous = await db.prepare("SELECT last_submitted_at FROM app_feedback_rate_limits WHERE ip_hash = ?").bind(ipHash).first();
+      const retryAfter = Math.max(1, 60 - (Math.floor(Date.now() / 1000) - Number(previous?.last_submitted_at || Math.floor(Date.now() / 1000))));
+      return new Response(JSON.stringify({ error: `يمكنك إرسال ملاحظة جديدة بعد ${retryAfter} ثانية.`, retry_after: retryAfter }), {
+        status: 429,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(retryAfter), ...corsHeaders(origin) },
+      });
+    }
+    const result = await db.prepare(
+      "INSERT INTO app_feedback (name, contact, category, message, app_version, device_info) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(
+      String(body.name || "زائر").trim().slice(0, 120) || "زائر",
+      String(body.contact || "").trim().slice(0, 160),
+      category,
+      message,
+      String(body.app_version || "").trim().slice(0, 40),
+      String(body.device_info || "").trim().slice(0, 160)
+    ).run();
+    return jsonResponse({ ok: true, id: String(result.meta.last_row_id) }, 201, origin);
+  }
+
+  if (path === "/admin/app-feedback" || /^\/admin\/app-feedback\/\d+$/.test(path)) {
+    if (!db) return jsonResponse({ error: "خدمة الملاحظات غير متاحة حالياً." }, 503, origin);
+    const actor = await getD1SessionUser(db, request).catch(() => null);
+    if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
+    if (!hasPermission(actor, "app_releases.manage")) {
+      return jsonResponse({ error: "ليس لديك صلاحية عرض ملاحظات التطبيق." }, 403, origin);
+    }
+    await ensureAppFeedbackTables(db);
+    if (path === "/admin/app-feedback" && method === "GET") {
+      const { results = [] } = await db.prepare(
+        "SELECT id, name, contact, category, message, app_version, device_info, status, created_at, updated_at FROM app_feedback ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'read' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, id DESC LIMIT 200"
+      ).all();
+      const counts = await db.prepare(
+        "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count FROM app_feedback"
+      ).first();
+      return jsonResponse({
+        items: results.map((row) => ({ ...row, id: String(row.id) })),
+        total: Number(counts?.total || 0),
+        new_count: Number(counts?.new_count || 0),
+      }, 200, origin);
+    }
+    const feedbackId = path.split("/").pop();
+    if (method === "PATCH") {
+      const body = await request.json().catch(() => ({}));
+      const status = String(body.status || "");
+      if (!APP_FEEDBACK_STATUSES.includes(status)) return jsonResponse({ error: "حالة الملاحظة غير معروفة." }, 400, origin);
+      const result = await db.prepare("UPDATE app_feedback SET status = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(status, feedbackId).run();
+      if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "الملاحظة غير موجودة." }, 404, origin);
+      await writeAuditLog(db, request, "UPDATE_APP_FEEDBACK", `${feedbackId}:${status}`);
+      return jsonResponse({ ok: true, id: feedbackId, status }, 200, origin);
+    }
+    if (method === "DELETE") {
+      const result = await db.prepare("DELETE FROM app_feedback WHERE id = ?").bind(feedbackId).run();
+      if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "الملاحظة غير موجودة." }, 404, origin);
+      await writeAuditLog(db, request, "DELETE_APP_FEEDBACK", feedbackId);
+      return jsonResponse({ ok: true, id: feedbackId }, 200, origin);
+    }
+    return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
   }
 
   if (["/admin/app-release", "/admin/app-release/upload"].includes(path)) {
