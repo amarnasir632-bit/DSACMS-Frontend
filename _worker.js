@@ -199,6 +199,47 @@ async function ensureAppReviewsTable(db) {
 const APP_FEEDBACK_IMAGE_TYPES = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
 };
+// حد صارم لصور البلاغات (لقطات شاشة): يُفحص طول الجسم قبل قراءته أصلاً،
+// فلا تُقرأ صورة 200MB في الذاكرة ولا تصل إلى التخزين.
+const APP_FEEDBACK_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const APP_FEEDBACK_BODY_MAX_BYTES = APP_FEEDBACK_IMAGE_MAX_BYTES + 64 * 1024;
+const APP_FEEDBACK_IMAGE_MAX_SIDE = 6000;
+const APP_FEEDBACK_IMAGE_MAX_PIXELS = 20 * 1000 * 1000;
+function feedbackImageDimensions(bytes, type) {
+  const u16le = (o) => bytes[o] | (bytes[o + 1] << 8);
+  const u16be = (o) => (bytes[o] << 8) | bytes[o + 1];
+  const u32be = (o) => ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+  if (type === "image/png" && bytes.length > 24) return [u32be(16), u32be(20)];
+  if (type === "image/gif" && bytes.length > 10) return [u16le(6), u16le(8)];
+  if (type === "image/webp" && bytes.length > 30) {
+    const chunk = String.fromCharCode(...bytes.slice(12, 16));
+    if (chunk === "VP8X") {
+      const w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return [w, h];
+    }
+    if (chunk === "VP8L" && bytes.length > 25) {
+      const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+      return [1 + (bits & 0x3fff), 1 + ((bits >> 14) & 0x3fff)];
+    }
+    if (chunk === "VP8 " && bytes.length > 30) return [u16le(26) & 0x3fff, u16le(28) & 0x3fff];
+    return null;
+  }
+  if (type === "image/jpeg") {
+    let o = 2;
+    while (o + 9 < bytes.length) {
+      if (bytes[o] !== 0xff) { o += 1; continue; }
+      const marker = bytes[o + 1];
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return [u16be(o + 7), u16be(o + 5)];
+      }
+      const len = u16be(o + 2);
+      if (len < 2) break;
+      o += 2 + len;
+    }
+  }
+  return null;
+}
 function detectFeedbackImageType(bytes) {
   if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
@@ -1421,6 +1462,11 @@ async function handleApiRoute(request, env, url, context) {
 
   if (path === "/app-feedback" && method === "POST") {
     if (!db) return jsonResponse({ error: "خدمة استقبال الملاحظات غير متاحة حالياً." }, 503, origin);
+    // رفض مبكر قبل قراءة الجسم: صورة أكبر من الحد لا تُقرأ ولا تُخزَّن.
+    const declaredLength = Number(request.headers.get("Content-Length") || 0);
+    if (declaredLength > APP_FEEDBACK_BODY_MAX_BYTES) {
+      return jsonResponse({ error: "حجم الصورة أكبر من 5 ميغابايت. اختر لقطة شاشة أصغر." }, 413, origin);
+    }
     let body = {};
     let imageFile = null;
     if ((request.headers.get("Content-Type") || "").includes("multipart/form-data")) {
@@ -1437,13 +1483,22 @@ async function handleApiRoute(request, env, url, context) {
     let imageType = "";
     if (imageFile) {
       if (!r2) return jsonResponse({ error: "خدمة رفع الصور غير متاحة حالياً." }, 503, origin);
-      if (imageFile.size > 5 * 1024 * 1024) {
-        return jsonResponse({ error: "حجم الصورة أكبر من 5 ميغابايت. اختر صورة أصغر." }, 400, origin);
+      if (imageFile.size > APP_FEEDBACK_IMAGE_MAX_BYTES) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 5 ميغابايت. اختر لقطة شاشة أصغر." }, 413, origin);
       }
       imageBytes = new Uint8Array(await imageFile.arrayBuffer());
+      if (imageBytes.byteLength > APP_FEEDBACK_IMAGE_MAX_BYTES) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 5 ميغابايت. اختر لقطة شاشة أصغر." }, 413, origin);
+      }
       imageType = detectFeedbackImageType(imageBytes);
       if (!imageType || !APP_FEEDBACK_IMAGE_TYPES[imageType]) {
         return jsonResponse({ error: "الصورة المرفقة يجب أن تكون بصيغة JPG أو PNG أو WebP أو GIF." }, 400, origin);
+      }
+      const dims = feedbackImageDimensions(imageBytes, imageType);
+      if (!dims || dims[0] < 1 || dims[1] < 1 ||
+          dims[0] > APP_FEEDBACK_IMAGE_MAX_SIDE || dims[1] > APP_FEEDBACK_IMAGE_MAX_SIDE ||
+          dims[0] * dims[1] > APP_FEEDBACK_IMAGE_MAX_PIXELS) {
+        return jsonResponse({ error: "أبعاد الصورة كبيرة جداً. أرفق لقطة شاشة عادية." }, 400, origin);
       }
     }
     if (String(body.website_url || "").trim()) return jsonResponse({ error: "تعذر إرسال الملاحظة." }, 400, origin);
@@ -1511,6 +1566,9 @@ async function handleApiRoute(request, env, url, context) {
       return jsonResponse({ items: results.map((r) => ({ ...r, id: String(r.id) })),
         ratings_count: Number(agg?.ratings || 0),
         average_rating: agg?.average ? Math.round(Number(agg.average) * 10) / 10 : null }, 200, origin);
+    }
+    if (Number(request.headers.get("Content-Length") || 0) > 16 * 1024) {
+      return jsonResponse({ error: "المشاركة كبيرة جداً." }, 413, origin);
     }
     const body = await request.json().catch(() => ({}));
     if (String(body.website_url || "").trim()) return jsonResponse({ error: "تعذر إرسال المشاركة." }, 400, origin);
