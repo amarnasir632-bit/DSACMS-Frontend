@@ -5319,7 +5319,6 @@ async function initKhutbaPage() {
   initKhutbaFeedbackForm();
   const download = $("#khutba-download");
   const version = $("#khutba-release-version");
-  const notes = $("#khutba-release-notes");
   const error = $("#khutba-release-error");
   if (!download) return;
   try {
@@ -5334,10 +5333,6 @@ async function initKhutbaPage() {
     if (release.version) {
       version.textContent = `الإصدار ${release.version}`;
       version.hidden = false;
-    }
-    if (release.release_notes) {
-      notes.textContent = release.release_notes;
-      notes.hidden = false;
     }
   } catch (fetchError) {
     if (error) error.hidden = false;
