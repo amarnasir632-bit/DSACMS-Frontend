@@ -20,7 +20,7 @@
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="أبو بكر حافظ">
 <link rel="canonical" href="https://mohamedalahadi.com/khutba-feedback">
-  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-khutba-feedback-category">
+  <link rel="stylesheet" href="../assets/css/style.css?v=20261215-khutba-feedback-image">
   <link rel="icon" type="image/png" href="../assets/images/khutba-icon-navy-512.png">
 </head>
 <body data-page="khutba" data-base="../">
@@ -67,6 +67,12 @@
             <textarea class="field" id="khutba-feedback-message" rows="6" minlength="10" maxlength="4000" required aria-describedby="khutba-feedback-guidance" placeholder="اشرح المشكلة التي واجهتك في التطبيق."></textarea>
             <p class="hint" id="khutba-feedback-guidance">لا تكتب كلمات المرور أو أي معلومات خاصة.</p>
           </div>
+          <div class="form-group">
+            <label for="khutba-feedback-image">صورة توضح المشكلة (اختياري)</label>
+            <input class="field" type="file" id="khutba-feedback-image" accept="image/jpeg,image/png,image/webp,image/gif" aria-describedby="khutba-feedback-image-hint">
+            <p class="hint" id="khutba-feedback-image-hint">يمكنك إرفاق لقطة شاشة للمشكلة، بحد أقصى 5 ميغابايت.</p>
+            <img class="khutba-feedback-preview" id="khutba-feedback-preview" alt="معاينة الصورة المرفقة" hidden>
+          </div>
           <div class="qa-honeypot" aria-hidden="true">
             <label for="khutba-feedback-website">موقعك</label>
             <input id="khutba-feedback-website" name="website_url" tabindex="-1" autocomplete="off">
@@ -78,6 +84,6 @@
       <a class="khutba-home" href="/khutba">العودة إلى صفحة التطبيق</a>
     </section>
   </main>
-  <script type="module" src="../assets/js/main.js?v=20261215-khutba-feedback-category"></script>
+  <script type="module" src="../assets/js/main.js?v=20261215-khutba-feedback-image"></script>
 </body>
 </html>

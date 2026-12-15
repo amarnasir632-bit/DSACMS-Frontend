@@ -4033,6 +4033,9 @@ html[data-theme="dark"] .khutba-icon--dark { display: block; }
 .khutba-feedback > p { color: var(--text-secondary, #53657b); line-height: 1.9; text-align: center; }
 .khutba-feedback .btn { width: 100%; min-height: 48px; }
 .khutba-feedback-status { min-height: 1.8em; text-align: center; font-weight: 700; }
+.khutba-feedback-preview { display: block; max-width: 100%; max-height: 320px; margin-block-start: .75rem; border-radius: .75rem; border: 1px solid var(--color-border, #d4dce5); }
+.khutba-feedback-preview[hidden] { display: none; }
+.app-feedback-image { display: block; max-width: 100%; max-height: 480px; margin-block-start: .85rem; border-radius: .75rem; border: 1px solid var(--color-border, #d4dce5); }
 .app-feedback-summary { color: var(--text-secondary, #53657b); line-height: 1.8; }
 .app-feedback-list { display: grid; gap: 1rem; }
 .app-feedback-item { padding: 1rem; border: 1px solid var(--color-border, #d4dce5); border-radius: .85rem; background: var(--color-surface-muted, #f7f8fa); }

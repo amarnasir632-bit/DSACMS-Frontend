@@ -162,6 +162,9 @@ async function ensureAppFeedbackTables(db) {
     app_version TEXT NOT NULL DEFAULT '',
     device_info TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved', 'archived')),
+    image_key TEXT NOT NULL DEFAULT '',
+    image_type TEXT NOT NULL DEFAULT '',
+    image_size INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`).run();
@@ -169,6 +172,22 @@ async function ensureAppFeedbackTables(db) {
     ip_hash TEXT PRIMARY KEY,
     last_submitted_at INTEGER NOT NULL
   )`).run();
+  const columns = await db.prepare("PRAGMA table_info(app_feedback)").all();
+  const names = new Set((columns.results || []).map((column) => column.name));
+  if (!names.has("image_key")) await db.prepare("ALTER TABLE app_feedback ADD COLUMN image_key TEXT NOT NULL DEFAULT ''").run();
+  if (!names.has("image_type")) await db.prepare("ALTER TABLE app_feedback ADD COLUMN image_type TEXT NOT NULL DEFAULT ''").run();
+  if (!names.has("image_size")) await db.prepare("ALTER TABLE app_feedback ADD COLUMN image_size INTEGER NOT NULL DEFAULT 0").run();
+}
+
+const APP_FEEDBACK_IMAGE_TYPES = {
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+};
+function detectFeedbackImageType(bytes) {
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes.length > 12 && String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP") return "image/webp";
+  if (bytes.length > 6 && ["GIF87a", "GIF89a"].includes(String.fromCharCode(...bytes.slice(0, 6)))) return "image/gif";
+  return "";
 }
 
 function decodeHeaderValue(value) {
@@ -641,6 +660,9 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
       app_version TEXT NOT NULL DEFAULT '',
       device_info TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'read', 'resolved', 'archived')),
+      image_key TEXT NOT NULL DEFAULT '',
+      image_type TEXT NOT NULL DEFAULT '',
+      image_size INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`),
@@ -1382,7 +1404,31 @@ async function handleApiRoute(request, env, url, context) {
 
   if (path === "/app-feedback" && method === "POST") {
     if (!db) return jsonResponse({ error: "خدمة استقبال الملاحظات غير متاحة حالياً." }, 503, origin);
-    const body = await request.json().catch(() => ({}));
+    let body = {};
+    let imageFile = null;
+    if ((request.headers.get("Content-Type") || "").includes("multipart/form-data")) {
+      const form = await request.formData().catch(() => null);
+      if (!form) return jsonResponse({ error: "تعذر قراءة البلاغ المرسل." }, 400, origin);
+      body = Object.fromEntries(["name", "contact", "category", "message", "app_version", "device_info", "website_url"]
+        .map((field) => [field, String(form.get(field) || "")]));
+      const candidate = form.get("image");
+      if (candidate && typeof candidate === "object" && candidate.size > 0) imageFile = candidate;
+    } else {
+      body = await request.json().catch(() => ({}));
+    }
+    let imageBytes = null;
+    let imageType = "";
+    if (imageFile) {
+      if (!r2) return jsonResponse({ error: "خدمة رفع الصور غير متاحة حالياً." }, 503, origin);
+      if (imageFile.size > 5 * 1024 * 1024) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 5 ميغابايت. اختر صورة أصغر." }, 400, origin);
+      }
+      imageBytes = new Uint8Array(await imageFile.arrayBuffer());
+      imageType = detectFeedbackImageType(imageBytes);
+      if (!imageType || !APP_FEEDBACK_IMAGE_TYPES[imageType]) {
+        return jsonResponse({ error: "الصورة المرفقة يجب أن تكون بصيغة JPG أو PNG أو WebP أو GIF." }, 400, origin);
+      }
+    }
     if (String(body.website_url || "").trim()) return jsonResponse({ error: "تعذر إرسال الملاحظة." }, 400, origin);
     const message = String(body.message || "").trim();
     if (message.length < 10 || message.length > 4000) {
@@ -1408,20 +1454,34 @@ async function handleApiRoute(request, env, url, context) {
         headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(retryAfter), ...corsHeaders(origin) },
       });
     }
-    const result = await db.prepare(
-      "INSERT INTO app_feedback (name, contact, category, message, app_version, device_info) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(
-      String(body.name || "زائر").trim().slice(0, 120) || "زائر",
-      String(body.contact || "").trim().slice(0, 160),
-      category,
-      message,
-      String(body.app_version || "").trim().slice(0, 40),
-      String(body.device_info || "").trim().slice(0, 160)
-    ).run();
-    return jsonResponse({ ok: true, id: String(result.meta.last_row_id) }, 201, origin);
+    let imageKey = "";
+    if (imageBytes) {
+      imageKey = `app-feedback/${crypto.randomUUID()}.${APP_FEEDBACK_IMAGE_TYPES[imageType]}`;
+      await r2.put(imageKey, imageBytes, { httpMetadata: { contentType: imageType, cacheControl: "private, no-store" } });
+    }
+    let result;
+    try {
+      result = await db.prepare(
+        "INSERT INTO app_feedback (name, contact, category, message, app_version, device_info, image_key, image_type, image_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(
+        String(body.name || "زائر").trim().slice(0, 120) || "زائر",
+        String(body.contact || "").trim().slice(0, 160),
+        category,
+        message,
+        String(body.app_version || "").trim().slice(0, 40),
+        String(body.device_info || "").trim().slice(0, 160),
+        imageKey,
+        imageType,
+        imageBytes ? imageBytes.byteLength : 0
+      ).run();
+    } catch (error) {
+      if (imageKey) await r2.delete(imageKey).catch(() => {});
+      throw error;
+    }
+    return jsonResponse({ ok: true, id: String(result.meta.last_row_id), has_image: Boolean(imageKey) }, 201, origin);
   }
 
-  if (path === "/admin/app-feedback" || /^\/admin\/app-feedback\/\d+$/.test(path)) {
+  if (path === "/admin/app-feedback" || /^\/admin\/app-feedback\/\d+(\/image)?$/.test(path)) {
     if (!db) return jsonResponse({ error: "خدمة الملاحظات غير متاحة حالياً." }, 503, origin);
     const actor = await getD1SessionUser(db, request).catch(() => null);
     if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
@@ -1431,7 +1491,7 @@ async function handleApiRoute(request, env, url, context) {
     await ensureAppFeedbackTables(db);
     if (path === "/admin/app-feedback" && method === "GET") {
       const { results = [] } = await db.prepare(
-        "SELECT id, name, contact, category, message, app_version, device_info, status, created_at, updated_at FROM app_feedback ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'read' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, id DESC LIMIT 200"
+        "SELECT id, name, contact, category, message, app_version, device_info, status, image_type, image_size, CASE WHEN image_key != '' THEN 1 ELSE 0 END AS has_image, created_at, updated_at FROM app_feedback ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'read' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, id DESC LIMIT 200"
       ).all();
       const counts = await db.prepare(
         "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count FROM app_feedback"
@@ -1442,7 +1502,24 @@ async function handleApiRoute(request, env, url, context) {
         new_count: Number(counts?.new_count || 0),
       }, 200, origin);
     }
-    const feedbackId = path.split("/").pop();
+    const feedbackId = path.split("/")[3];
+    if (path.endsWith("/image") && method === "GET") {
+      if (!r2) return jsonResponse({ error: "خدمة الصور غير متاحة حالياً." }, 503, origin);
+      const row = await db.prepare("SELECT image_key, image_type FROM app_feedback WHERE id = ?").bind(feedbackId).first();
+      if (!row?.image_key) return jsonResponse({ error: "لا توجد صورة مرفقة مع هذا البلاغ." }, 404, origin);
+      const object = await r2.get(row.image_key);
+      if (!object) return jsonResponse({ error: "الصورة المرفقة غير موجودة." }, 404, origin);
+      return new Response(object.body, {
+        headers: {
+          "Content-Type": APP_FEEDBACK_IMAGE_TYPES[row.image_type] ? row.image_type : "application/octet-stream",
+          "Content-Length": String(object.size),
+          "Cache-Control": "private, no-store",
+          "Content-Security-Policy": "sandbox",
+          "X-Content-Type-Options": "nosniff",
+          ...corsHeaders(origin),
+        },
+      });
+    }
     if (method === "PATCH") {
       const body = await request.json().catch(() => ({}));
       const status = String(body.status || "");
@@ -1454,8 +1531,10 @@ async function handleApiRoute(request, env, url, context) {
       return jsonResponse({ ok: true, id: feedbackId, status }, 200, origin);
     }
     if (method === "DELETE") {
+      const existing = await db.prepare("SELECT image_key FROM app_feedback WHERE id = ?").bind(feedbackId).first();
       const result = await db.prepare("DELETE FROM app_feedback WHERE id = ?").bind(feedbackId).run();
       if (Number(result.meta?.changes || 0) === 0) return jsonResponse({ error: "الملاحظة غير موجودة." }, 404, origin);
+      if (existing?.image_key && r2) await r2.delete(existing.image_key).catch(() => {});
       await writeAuditLog(db, request, "DELETE_APP_FEEDBACK", feedbackId);
       return jsonResponse({ ok: true, id: feedbackId }, 200, origin);
     }
@@ -1597,6 +1676,8 @@ async function handleApiRoute(request, env, url, context) {
   }
 
   if ((path === "/ai/analyze-audio" && method === "POST") || (path === "/ai/health" && method === "GET")) {
+    // ميزة الذكاء الاصطناعي معطّلة مؤقتاً بطلب عمار حتى يعود إليها.
+    return jsonResponse({ ok: false, code: "ai_disabled", error: "ميزة الذكاء الاصطناعي معطّلة مؤقتاً." }, 503, origin);
     try {
       if (!db) return jsonResponse({ ok: false, error: "خدمة الدخول غير متاحة حالياً." }, 503, origin);
       const sessionUser = await getD1SessionUser(db, request);

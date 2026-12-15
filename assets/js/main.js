@@ -4342,7 +4342,9 @@ async function initDashboard() {
   const aiMetaButton = $("#btn-ai-meta");
   const aiStatus = $("#ai-audio-status");
   const aiTitles = $("#ai-suggested-titles");
-  const canAnalyzeAudio = sessionHasPermission(getSession(), "ai.analyze");
+  // ميزة الذكاء الاصطناعي معطّلة مؤقتاً بطلب عمار حتى يعود إليها.
+  const AI_FEATURE_ENABLED = false;
+  const canAnalyzeAudio = AI_FEATURE_ENABLED && sessionHasPermission(getSession(), "ai.analyze");
   if (aiBox) aiBox.hidden = !canAnalyzeAudio;
   if (!canAnalyzeAudio && aiTitles) aiTitles.hidden = true;
   function aiDurationHint() {
@@ -5282,6 +5284,16 @@ function initPageThemeToggle() {
 function initKhutbaFeedbackForm() {
   const form = $("#khutba-feedback-form");
   if (!form) return;
+  const imageInput = $("#khutba-feedback-image");
+  const preview = $("#khutba-feedback-preview");
+  imageInput?.addEventListener("change", () => {
+    const file = imageInput.files?.[0];
+    if (preview?.dataset.url) URL.revokeObjectURL(preview.dataset.url);
+    if (!file || !preview) { if (preview) preview.hidden = true; return; }
+    preview.dataset.url = URL.createObjectURL(file);
+    preview.src = preview.dataset.url;
+    preview.hidden = false;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const submit = $("#khutba-feedback-submit");
@@ -5291,19 +5303,26 @@ function initKhutbaFeedbackForm() {
       status.textContent = "اكتب المشكلة أو الملاحظة في 10 أحرف على الأقل.";
       return;
     }
+    const image = imageInput?.files?.[0] || null;
+    if (image && !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(image.type)) {
+      status.textContent = "الصورة المرفقة يجب أن تكون بصيغة JPG أو PNG أو WebP أو GIF.";
+      return;
+    }
+    if (image && image.size > 5 * 1024 * 1024) {
+      status.textContent = "حجم الصورة أكبر من 5 ميغابايت. اختر صورة أصغر.";
+      return;
+    }
     submit.disabled = true;
-    status.textContent = "جارٍ إرسال الملاحظة…";
+    status.textContent = image ? "جارٍ إرسال الملاحظة والصورة…" : "جارٍ إرسال الملاحظة…";
     try {
-      await fetchApi("/app-feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          category: $("#khutba-feedback-category")?.value || "أخرى / غير مذكورة",
-          message,
-          website_url: $("#khutba-feedback-website")?.value.trim() || "",
-        }),
-      });
+      const payload = new FormData();
+      payload.append("category", $("#khutba-feedback-category")?.value || "أخرى / غير مذكورة");
+      payload.append("message", message);
+      payload.append("website_url", $("#khutba-feedback-website")?.value.trim() || "");
+      if (image) payload.append("image", image);
+      await fetchApi("/app-feedback", { method: "POST", body: payload, timeout: 60000 });
       form.reset();
+      if (preview) preview.hidden = true;
       status.textContent = "تم استلام ملاحظتك، وستصل إلى مطوّر التطبيق. جزاك الله خيراً.";
     } catch (error) {
       console.error("Unable to submit app feedback", error);
@@ -5398,6 +5417,7 @@ async function initAppReleaseAdmin() {
           <span class="badge ${item.status === "new" ? "badge--active" : "badge--inactive"}">${escapeHTML(feedbackStatusLabels[item.status] || item.status || "")}</span>
         </div>
         <p class="app-feedback-item__message">${escapeHTML(item.message || "")}</p>
+        ${item.has_image ? `<button type="button" class="btn btn--outline btn--sm" data-feedback-image="${escapeHTML(item.id)}">عرض الصورة المرفقة</button><div data-feedback-image-slot="${escapeHTML(item.id)}"></div>` : ""}
         <dl class="app-feedback-item__facts">
           <div><dt>المرسل</dt><dd>${escapeHTML(item.name || "زائر")}</dd></div>
           <div><dt>التاريخ</dt><dd>${escapeHTML(formatReleaseDate(item.created_at))}</dd></div>
@@ -5425,6 +5445,25 @@ async function initAppReleaseAdmin() {
     }
   };
   feedbackList?.addEventListener("click", async (event) => {
+    const imageButton = event.target.closest("[data-feedback-image]");
+    if (imageButton) {
+      const id = imageButton.dataset.feedbackImage;
+      const slot = feedbackList.querySelector(`[data-feedback-image-slot="${CSS.escape(id)}"]`);
+      imageButton.disabled = true;
+      try {
+        const response = await fetch(`${API_CONFIG.baseUrl}/admin/app-feedback/${encodeURIComponent(id)}/image`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        if (!response.ok) throw new Error("image");
+        const url = URL.createObjectURL(await response.blob());
+        if (slot) slot.innerHTML = `<a href="${url}" target="_blank" rel="noopener"><img class="app-feedback-image" src="${url}" alt="الصورة المرفقة مع البلاغ"></a>`;
+        imageButton.hidden = true;
+      } catch (_) {
+        imageButton.disabled = false;
+        showNotice("تعذر تحميل الصورة المرفقة.", true);
+      }
+      return;
+    }
     const statusButton = event.target.closest("[data-feedback-status]");
     const deleteButton = event.target.closest("[data-feedback-delete]");
     const button = statusButton || deleteButton;
