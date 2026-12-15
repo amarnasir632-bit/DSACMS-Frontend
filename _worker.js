@@ -143,6 +143,19 @@ async function ensureAppReleasesTable(db) {
   )`).run();
 }
 
+function decodeHeaderValue(value) {
+  const raw = String(value || "").trim();
+  const prefix = "dsacms-utf8-base64:";
+  if (!raw.startsWith(prefix)) return raw;
+  try {
+    const binary = atob(raw.slice(prefix.length));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes).trim();
+  } catch (_) {
+    return raw;
+  }
+}
+
 function publicRelease(row, objectExists = false) {
   const published = row?.status === "published" && row?.r2_key && row?.apk_url && objectExists;
   return {
@@ -1358,9 +1371,9 @@ async function handleApiRoute(request, env, url, context) {
 
     if (path === "/admin/app-release/upload" && method === "POST") {
       if (!r2) return jsonResponse({ error: "تخزين R2 غير متاح حالياً." }, 503, origin);
-      const filename = String(request.headers.get("X-App-Filename") || "").trim();
+      const filename = decodeHeaderValue(request.headers.get("X-App-Filename"));
       const version = String(request.headers.get("X-App-Version") || "").trim();
-      const releaseNotes = String(request.headers.get("X-Release-Notes") || "").trim().slice(0, 4000);
+      const releaseNotes = decodeHeaderValue(request.headers.get("X-Release-Notes")).slice(0, 4000);
       const desiredStatus = String(request.headers.get("X-App-Status") || "coming_soon");
       const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
       const size = Number(request.headers.get("Content-Length") || request.headers.get("X-App-File-Size") || 0);

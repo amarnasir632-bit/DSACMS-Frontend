@@ -5319,6 +5319,15 @@ function formatReleaseDate(value) {
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+function encodeHeaderValue(value) {
+  const bytes = new TextEncoder().encode(String(value || ""));
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return `dsacms-utf8-base64:${btoa(binary)}`;
+}
+
 async function initAppReleaseAdmin() {
   initPageThemeToggle();
   const session = getSession();
@@ -5409,11 +5418,11 @@ async function initAppReleaseAdmin() {
         timeout: 180000,
         headers: {
           "Content-Type": "application/vnd.android.package-archive",
-          "X-App-Filename": file.name,
+          "X-App-Filename": encodeHeaderValue(file.name),
           "X-App-File-Size": String(file.size),
           "X-App-Version": versionValue,
           "X-App-Status": $("#app-release-upload-status").value,
-          "X-Release-Notes": $("#app-release-upload-notes").value.trim(),
+          "X-Release-Notes": encodeHeaderValue($("#app-release-upload-notes").value.trim()),
         },
         body: file,
       });
