@@ -1,3 +1,5 @@
+# Canonical host: apex domain (SEO)
+https://www.mohamedalahadi.com/* https://mohamedalahadi.com/:splat 301
 # Clean redirects without .html loops
 /home.html / 302
 /index / 302
