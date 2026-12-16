@@ -1,5 +1,4 @@
-# Canonical host: apex domain (SEO)
-https://www.mohamedalahadi.com/* https://mohamedalahadi.com/:splat 301
+# DSACMS Frontend - Cloudflare Workers Redirects (relative URLs only; www->apex is a Cloudflare Redirect Rule)
 # Clean redirects without .html loops
 /home.html / 302
 /index / 302
