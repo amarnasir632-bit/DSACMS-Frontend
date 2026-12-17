@@ -196,6 +196,46 @@ async function ensureAppReviewsTable(db) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_app_reviews_hash ON app_reviews(content_hash)").run();
 }
 
+// صورة البروفايل: عمودان يُضافان بترحيل آمن، والصورة في R2 بمفتاح خاص
+// (avatars/...) لا يمر عبر مسار الوسائط العامة، وتُجلب فقط لصاحبها.
+async function ensureAvatarColumns(db) {
+  try { await db.prepare("ALTER TABLE users ADD COLUMN avatar_key TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE users ADD COLUMN avatar_type TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
+}
+const AVATAR_IMAGE_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const AVATAR_MAX_SIDE = 2000;
+const AVATAR_MAX_PIXELS = 4 * 1000 * 1000;
+
+// إشعارات داخل تطبيق الإدارة (لا push خارجي): تنبيهات يدوية للمطوّر
+// (أصحاب app_releases.manage) + حالة «آخر ما شاهده» لكل مستخدم لعدّ الجديد.
+async function ensureNotificationTables(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS developer_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id INTEGER NOT NULL,
+    sender_name TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS developer_alert_reads (
+    alert_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    read_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (alert_id, user_id)
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS user_notification_state (
+    user_id INTEGER PRIMARY KEY,
+    feedback_seen_id INTEGER NOT NULL DEFAULT 0,
+    reviews_seen_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`).run();
+}
+// من يرسل تنبيهاً للمطوّر: المديرون (نظام/موقع/محتوى) لا كل حساب.
+function canSendDeveloperAlert(actor) {
+  return hasPermission(actor, "users.manage") || hasPermission(actor, "questions.moderate") ||
+    hasPermission(actor, "content.publish");
+}
+
 const APP_FEEDBACK_IMAGE_TYPES = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
 };
@@ -409,9 +449,25 @@ async function addContentShareMetadata(response, request, assetPath, env) {
     if (!/<meta\b[^>]*property=["']og:url["']/i.test(html)) {
       html = html.replace("</head>", `<meta property="og:url" content="${escapeHtmlAttribute(canonicalUrl)}">\n</head>`);
     }
-    if (!/<link\b[^>]*rel=["']canonical["']/i.test(html)) {
+    // canonical لكل مادة برابطها الخاص (id) حتى لا تُجمع الخطب والدروس في صفحة واحدة
+    if (/<link\b[^>]*rel=["']canonical["']/i.test(html)) {
+      html = html.replace(/<link\b[^>]*rel=["']canonical["'][^>]*>/i, `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}">`);
+    } else {
       html = html.replace("</head>", `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}">\n</head>`);
     }
+    // عنوان ونبذة وكلمات مفتاحية من الخادم: تظهر للزاحف والذكاء الاصطناعي دون انتظار JS
+    const keywords = parseJsonField(material.keywords, []);
+    const keywordList = (Array.isArray(keywords) ? keywords : []).filter(Boolean).join("، ");
+    if (keywordList) {
+      html = html.replace("</head>", `<meta name="keywords" content="${escapeHtmlAttribute(keywordList)}">\n</head>`);
+    }
+    html = html.replace(/(<h1\b[^>]*id=["']article-title["'][^>]*>)[\s\S]*?(<\/h1>)/i,
+      `$1${escapeHtmlAttribute(material.title || "درس علمي")}$2`);
+    html = html.replace(/(<span\b[^>]*id=["']breadcrumb-current["'][^>]*>)[\s\S]*?(<\/span>)/i,
+      `$1${escapeHtmlAttribute(material.title || "المادة")}$2`);
+    const prose = `<p>${escapeHtmlAttribute(description)}</p>` +
+      (keywordList ? `<p>${escapeHtmlAttribute(keywordList)}</p>` : "");
+    html = html.replace(/(<div\b[^>]*id=["']article-prose["'][^>]*>\s*<h3>[\s\S]*?<\/h3>)/i, `$1${prose}`);
     const typeMap = { audio: "AudioObject", article: "Article", book: "Book", pdf: "Book" };
     const ldType = typeMap[String(material.content_type || "audio").toLowerCase()] || "CreativeWork";
     const jsonLd = {
@@ -423,6 +479,8 @@ async function addContentShareMetadata(response, request, assetPath, env) {
           "description": description,
           "url": canonicalUrl,
           "inLanguage": "ar",
+          ...(keywordList ? { "keywords": keywordList } : {}),
+          ...(ldType === "AudioObject" && material.audio_url ? { "contentUrl": String(material.audio_url) } : {}),
           ...(material.published_at ? { "datePublished": String(material.published_at).slice(0, 10) } : {}),
           "author": { "@type": "Person", "@id": "https://mohamedalahadi.com/pages/about.html#person", "name": material.author || "الشيخ محمد أحمد الهادي الكرار" },
           "isPartOf": { "@type": "WebSite", "name": "المكتبة العلمية والصوتية للشيخ محمد أحمد الهادي الكرار", "url": "https://mohamedalahadi.com/" },
@@ -806,6 +864,9 @@ async function ensureD1SchemaAndMigrate(db, env = {}) {
   try { await db.prepare("ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'active'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE users ADD COLUMN admin_notice_seen TEXT DEFAULT ''").run(); } catch (_) {}
+  await ensureAvatarColumns(db);
+  await ensureNotificationTables(db);
+  await ensureAdminPushTable(db);
 
   const userCount = await db.prepare("SELECT COUNT(*) as total FROM users").first();
   if (Number(userCount?.total || 0) === 0) {
@@ -925,6 +986,82 @@ async function sendQuestionPush(db, env, question, userId = null, isTest = false
     accepted: outcomes.filter((outcome) => outcome.accepted).length,
     failures: outcomes.filter((outcome) => !outcome.accepted).map((outcome) => outcome.code),
   };
+}
+
+// Push تطبيق الإدارة: مشروع Firebase مستقل (AmmarTec) وسر حساب خدمة مستقل
+// FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON في بيئة Cloudflare فقط. لا يُستخدم سر
+// إشعارات الشيخ FIREBASE_SERVICE_ACCOUNT_JSON هنا أبداً: توكنات مشروع مختلف
+// لن تصل، وقد تُحذف توكنات صالحة بوصفها UNREGISTERED في المشروع الخطأ.
+// إن غاب السر الثاني، يُبلَّغ بصدق أن إعداد Push الإدارة غير مكتمل، وتعمل
+// الإشعارات داخل التطبيق. التوكنات مربوطة بالمستخدم، والإرسال حسب الصلاحية.
+async function ensureAdminPushTable(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS admin_push_devices (
+    registration_token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'android',
+    updated_at TEXT DEFAULT (datetime('now'))
+  )`).run();
+}
+async function sendFcm(db, env, tokens, title, body, data, table) {
+  if (!env.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON) return { registered: tokens.length, accepted: 0, failures: ["admin_service_account_missing"] };
+  if (!tokens.length) return { registered: 0, accepted: 0, failures: [] };
+  const account = JSON.parse(env.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON);
+  if (!account.project_id || !account.client_email || !account.private_key) {
+    return { registered: tokens.length, accepted: 0, failures: ["admin_service_account_incomplete"] };
+  }
+  const bearer = await getFirebaseAccessToken(account);
+  const outcomes = await Promise.all(tokens.map(async (token) => {
+    try {
+      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.project_id)}/messages:send`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: {
+          token,
+          notification: { title, body },
+          data,
+          android: { priority: "high", notification: { channel_id: "admin_alerts" } },
+        } }),
+      });
+      if (response.ok) return { accepted: true };
+      const error = await response.json().catch(() => ({}));
+      const details = error.error?.details || [];
+      if (details.some((d) => d.errorCode === "UNREGISTERED") && table) {
+        await db.prepare(`DELETE FROM ${table} WHERE registration_token = ?`).bind(token).run().catch(() => {});
+      }
+      return { accepted: false, code: details.find((d) => d.errorCode)?.errorCode || error.error?.status || `HTTP_${response.status}` };
+    } catch (_) {
+      return { accepted: false, code: "network_or_auth_error" };
+    }
+  }));
+  return { registered: tokens.length,
+    accepted: outcomes.filter((o) => o.accepted).length,
+    failures: outcomes.filter((o) => !o.accepted).map((o) => o.code) };
+}
+// إرسال لأجهزة مستخدمين نشطين يملكون أيّاً من الصلاحيات (عدا المستثنى).
+async function sendAdminPush(db, env, { title, body, data = {}, permissions = [], excludeUserId = null, onlyUserId = null }) {
+  await ensureAdminPushTable(db);
+  const { results: devices = [] } = await db.prepare(
+    `SELECT d.registration_token, d.user_id, u.role FROM admin_push_devices d
+     JOIN users u ON u.id = d.user_id WHERE u.status = 'active'`
+  ).all();
+  const tokens = [];
+  for (const device of devices) {
+    if (onlyUserId != null && Number(device.user_id) !== Number(onlyUserId)) continue;
+    if (excludeUserId != null && Number(device.user_id) === Number(excludeUserId)) continue;
+    if (onlyUserId == null && permissions.length) {
+      const perms = await effectivePermissions(db, { id: device.user_id, role: device.role }).catch(() => []);
+      if (!permissions.some((perm) => perms.includes(perm))) continue;
+    }
+    tokens.push(device.registration_token);
+  }
+  return sendFcm(db, env, [...new Set(tokens)], title, body,
+    Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])), "admin_push_devices");
+}
+function queueAdminPush(context, promise) {
+  const safe = promise.catch((error) =>
+    console.warn("Admin push delivery unavailable", error?.message || "unknown error"));
+  if (context?.waitUntil) context.waitUntil(safe);
+  return safe;
 }
 
 function getRealExt(urlStr, fallback = ".mp3") {
@@ -1550,6 +1687,12 @@ async function handleApiRoute(request, env, url, context) {
       if (imageKey) await r2.delete(imageKey).catch(() => {});
       throw error;
     }
+    queueAdminPush(context, sendAdminPush(db, env, {
+      title: "بلاغ جديد عن تطبيق خُطبة",
+      body: category,
+      data: { type: "app_feedback", section: "developer", feedback_id: result.meta.last_row_id },
+      permissions: ["app_releases.manage"],
+    }));
     return jsonResponse({ ok: true, id: String(result.meta.last_row_id), has_image: Boolean(imageKey) }, 201, origin);
   }
 
@@ -1606,6 +1749,12 @@ async function handleApiRoute(request, env, url, context) {
     const result = await db.prepare(
       "INSERT INTO app_reviews (kind, name, rating, message, content_hash) VALUES (?, ?, ?, ?, ?)"
     ).bind(kind, String(body.name || "زائر").trim().slice(0, 80) || "زائر", rating, message, contentHash).run();
+    queueAdminPush(context, sendAdminPush(db, env, {
+      title: kind === "rating" ? "تقييم جديد لتطبيق خُطبة" : "سؤال جديد للمطوّر",
+      body: message.slice(0, 160),
+      data: { type: "app_review", section: "developer", review_id: result.meta.last_row_id },
+      permissions: ["app_releases.manage"],
+    }));
     return jsonResponse({ ok: true, id: String(result.meta.last_row_id), status: "pending" }, 201, origin);
   }
 
@@ -2204,6 +2353,11 @@ async function handleApiRoute(request, env, url, context) {
               return { id: localUser.id, name: localUser.name, email: localUser.email, username: localUser.username,
                 role: roleKey, roleLabel: role?.label || roleKey,
                 permissions: await effectivePermissions(db, localUser),
+                hasAvatar: await (async () => {
+                  await ensureAvatarColumns(db);
+                  const r = await db.prepare("SELECT avatar_key FROM users WHERE id = ?").bind(localUser.id).first().catch(() => null);
+                  return Boolean(r?.avatar_key);
+                })(),
                 mustChangePassword: Boolean(localUser.must_change_password) };
             })(),
           },
@@ -2223,8 +2377,11 @@ async function handleApiRoute(request, env, url, context) {
         const row = await db.prepare("SELECT admin_notice_seen FROM users WHERE id = ?").bind(actor.id).first();
         adminNoticeSeen = String(row?.admin_notice_seen || "");
       } catch (_) { /* العمود يُنشأ عند أول تسجيل مشاهدة */ }
+      await ensureAvatarColumns(db);
+      const avatarRow = await db.prepare("SELECT avatar_key FROM users WHERE id = ?").bind(actor.id).first().catch(() => null);
       return jsonResponse({ id: actor.id, name: actor.name, email: actor.email, username: actor.username,
-        role: actor.role, roleLabel: actor.roleLabel, permissions: actor.permissions, adminNoticeSeen }, 200, origin);
+        role: actor.role, roleLabel: actor.roleLabel, permissions: actor.permissions, adminNoticeSeen,
+        hasAvatar: Boolean(avatarRow?.avatar_key) }, 200, origin);
     }
 
     if (path === "/auth/admin-notice-seen" && method === "POST") {
@@ -2238,6 +2395,208 @@ async function handleApiRoute(request, env, url, context) {
       try { await db.prepare("ALTER TABLE users ADD COLUMN admin_notice_seen TEXT DEFAULT ''").run(); } catch (_) {}
       await db.prepare("UPDATE users SET admin_notice_seen = ? WHERE id = ?").bind(version, actor.id).run();
       return jsonResponse({ ok: true, adminNoticeSeen: version }, 200, origin);
+    }
+
+
+    // صورة بروفايل المستخدم نفسه فقط: رفع/عرض/حذف، ولا يقدر أحد على صورة غيره.
+    if (path === "/auth/avatar" && ["GET", "POST", "DELETE"].includes(method)) {
+      const actor = await getD1SessionUser(db, request);
+      if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
+      await ensureAvatarColumns(db);
+      const current = await db.prepare("SELECT avatar_key, avatar_type FROM users WHERE id = ?")
+        .bind(actor.id).first().catch(() => null);
+      if (method === "GET") {
+        if (!current?.avatar_key) return jsonResponse({ error: "لا توجد صورة بروفايل." }, 404, origin);
+        if (!r2) return jsonResponse({ error: "خدمة الصور غير متاحة حالياً." }, 503, origin);
+        const object = await r2.get(current.avatar_key);
+        if (!object) return jsonResponse({ error: "صورة البروفايل غير موجودة." }, 404, origin);
+        return new Response(object.body, { headers: {
+          "Content-Type": AVATAR_IMAGE_TYPES[current.avatar_type] ? current.avatar_type : "application/octet-stream",
+          "Content-Length": String(object.size),
+          "Cache-Control": "private, no-store",
+          "Content-Security-Policy": "sandbox",
+          "X-Content-Type-Options": "nosniff",
+          ...corsHeaders(origin),
+        } });
+      }
+      if (method === "DELETE") {
+        await db.prepare("UPDATE users SET avatar_key = '', avatar_type = '' WHERE id = ?").bind(actor.id).run();
+        if (current?.avatar_key && r2) await r2.delete(current.avatar_key).catch(() => {});
+        await writeAuditLog(db, request, "DELETE_AVATAR", actor.username || actor.email);
+        return jsonResponse({ ok: true, hasAvatar: false }, 200, origin);
+      }
+      // POST: نفس صرامة صور البلاغات لكن بحد أصغر يناسب صورة بروفايل.
+      if (!r2) return jsonResponse({ error: "خدمة رفع الصور غير متاحة حالياً." }, 503, origin);
+      if (Number(request.headers.get("Content-Length") || 0) > AVATAR_MAX_BYTES + 64 * 1024) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 2 ميغابايت. اختر صورة أصغر." }, 413, origin);
+      }
+      const form = await request.formData().catch(() => null);
+      const file = form?.get("image");
+      if (!file || typeof file !== "object" || !file.size) {
+        return jsonResponse({ error: "اختر صورة أولاً." }, 400, origin);
+      }
+      if (file.size > AVATAR_MAX_BYTES) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 2 ميغابايت. اختر صورة أصغر." }, 413, origin);
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.byteLength > AVATAR_MAX_BYTES) {
+        return jsonResponse({ error: "حجم الصورة أكبر من 2 ميغابايت. اختر صورة أصغر." }, 413, origin);
+      }
+      const type = detectFeedbackImageType(bytes);
+      if (!AVATAR_IMAGE_TYPES[type]) {
+        return jsonResponse({ error: "صورة البروفايل يجب أن تكون بصيغة JPG أو PNG أو WebP." }, 400, origin);
+      }
+      const dims = feedbackImageDimensions(bytes, type);
+      if (!dims || dims[0] < 1 || dims[1] < 1 || dims[0] > AVATAR_MAX_SIDE ||
+          dims[1] > AVATAR_MAX_SIDE || dims[0] * dims[1] > AVATAR_MAX_PIXELS) {
+        return jsonResponse({ error: "أبعاد الصورة كبيرة جداً. اختر صورة عادية لا تتجاوز 2000×2000." }, 400, origin);
+      }
+      const key = `avatars/${actor.id}/${crypto.randomUUID()}.${AVATAR_IMAGE_TYPES[type]}`;
+      await r2.put(key, bytes, { httpMetadata: { contentType: type, cacheControl: "private, no-store" } });
+      try {
+        await db.prepare("UPDATE users SET avatar_key = ?, avatar_type = ? WHERE id = ?")
+          .bind(key, type, actor.id).run();
+      } catch (error) {
+        await r2.delete(key).catch(() => {});
+        throw error;
+      }
+      if (current?.avatar_key && current.avatar_key !== key) {
+        await r2.delete(current.avatar_key).catch(() => {});
+      }
+      await writeAuditLog(db, request, "UPDATE_AVATAR", actor.username || actor.email);
+      return jsonResponse({ ok: true, hasAvatar: true }, 200, origin);
+    }
+
+    // إشعارات داخل تطبيق الإدارة: عدّادات الجديد حسب الصلاحية + تنبيهات المطوّر.
+    // تظهر عند فتح التطبيق/تحديثه فقط؛ لا push والتلفون مقفل.
+    if (path.startsWith("/admin/notifications")) {
+      const actor = await getD1SessionUser(db, request).catch(() => null);
+      if (!actor) return jsonResponse({ error: "سجّل الدخول أولاً." }, 401, origin);
+      await ensureNotificationTables(db);
+      const isDeveloperRecipient = hasPermission(actor, "app_releases.manage");
+      if (path === "/admin/notifications" && method === "GET") {
+        const state = await db.prepare(
+          "SELECT feedback_seen_id, reviews_seen_id FROM user_notification_state WHERE user_id = ?"
+        ).bind(actor.id).first().catch(() => null);
+        const out = { feedback_new: 0, feedback_unseen: 0, reviews_pending: 0, reviews_unseen: 0,
+          sheikh_questions_pending: 0, alerts_unread: 0, alerts: [],
+          is_developer_recipient: isDeveloperRecipient,
+          can_send_alert: canSendDeveloperAlert(actor) };
+        if (isDeveloperRecipient) {
+          await ensureAppFeedbackTables(db);
+          await ensureAppReviewsTable(db);
+          const fb = await db.prepare(
+            "SELECT SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count, SUM(CASE WHEN id > ? THEN 1 ELSE 0 END) AS unseen FROM app_feedback"
+          ).bind(Number(state?.feedback_seen_id || 0)).first();
+          out.feedback_new = Number(fb?.new_count || 0);
+          out.feedback_unseen = Number(fb?.unseen || 0);
+          const rv = await db.prepare(
+            "SELECT SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status = 'pending' AND id > ? THEN 1 ELSE 0 END) AS unseen FROM app_reviews"
+          ).bind(Number(state?.reviews_seen_id || 0)).first();
+          out.reviews_pending = Number(rv?.pending || 0);
+          out.reviews_unseen = Number(rv?.unseen || 0);
+          const unread = await db.prepare(
+            `SELECT COUNT(*) AS count FROM developer_alerts a
+             WHERE NOT EXISTS (SELECT 1 FROM developer_alert_reads r WHERE r.alert_id = a.id AND r.user_id = ?)`
+          ).bind(actor.id).first();
+          out.alerts_unread = Number(unread?.count || 0);
+          const { results = [] } = await db.prepare(
+            `SELECT a.id, a.sender_name, a.message, a.created_at,
+                    EXISTS (SELECT 1 FROM developer_alert_reads r WHERE r.alert_id = a.id AND r.user_id = ?) AS is_read
+             FROM developer_alerts a ORDER BY a.id DESC LIMIT 20`
+          ).bind(actor.id).all();
+          out.alerts = results.map((r) => ({ ...r, id: String(r.id), is_read: Boolean(r.is_read) }));
+        }
+        if (hasPermission(actor, "questions.moderate") || hasPermission(actor, "questions.answer")) {
+          const q = await db.prepare(
+            "SELECT COUNT(*) AS count FROM questions WHERE LOWER(COALESCE(status, 'pending')) = 'pending'"
+          ).first().catch(() => null);
+          out.sheikh_questions_pending = Number(q?.count || 0);
+        }
+        out.total_unseen = out.feedback_unseen + out.reviews_unseen + out.alerts_unread;
+        return jsonResponse(out, 200, origin);
+      }
+      if (path === "/admin/notifications/seen" && method === "POST") {
+        if (!isDeveloperRecipient) return jsonResponse({ error: "ليس لديك صلاحية إشعارات التطبيق." }, 403, origin);
+        await ensureAppFeedbackTables(db);
+        await ensureAppReviewsTable(db);
+        const fb = await db.prepare("SELECT COALESCE(MAX(id), 0) AS max_id FROM app_feedback").first();
+        const rv = await db.prepare("SELECT COALESCE(MAX(id), 0) AS max_id FROM app_reviews").first();
+        await db.prepare(
+          `INSERT INTO user_notification_state (user_id, feedback_seen_id, reviews_seen_id, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT (user_id) DO UPDATE SET feedback_seen_id = excluded.feedback_seen_id,
+             reviews_seen_id = excluded.reviews_seen_id, updated_at = datetime('now')`
+        ).bind(actor.id, Number(fb?.max_id || 0), Number(rv?.max_id || 0)).run();
+        return jsonResponse({ ok: true }, 200, origin);
+      }
+      if (path === "/admin/notifications/alert" && method === "POST") {
+        if (!canSendDeveloperAlert(actor)) {
+          return jsonResponse({ error: "تنبيه المطوّر متاح للمديرين فقط." }, 403, origin);
+        }
+        if (Number(request.headers.get("Content-Length") || 0) > 16 * 1024) {
+          return jsonResponse({ error: "التنبيه كبير جداً." }, 413, origin);
+        }
+        const body = await request.json().catch(() => ({}));
+        const message = String(body.message || "").trim();
+        if (message.length < 3 || message.length > 500) {
+          return jsonResponse({ error: "اكتب التنبيه في 3 إلى 500 حرف." }, 400, origin);
+        }
+        // حد ضد الإزعاج كنمط تذكير الشيخ: تنبيه واحد في الساعة لكل مرسِل.
+        const last = await db.prepare(
+          "SELECT id FROM developer_alerts WHERE sender_id = ? AND created_at > datetime('now', '-1 hour') LIMIT 1"
+        ).bind(actor.id).first();
+        if (last) {
+          return jsonResponse({ error: "أرسلت تنبيهاً خلال الساعة الماضية. انتظر قليلاً قبل إرسال تنبيه آخر." }, 429, origin);
+        }
+        const result = await db.prepare(
+          "INSERT INTO developer_alerts (sender_id, sender_name, message) VALUES (?, ?, ?)"
+        ).bind(actor.id, String(actor.name || actor.username || "").slice(0, 80), message).run();
+        await writeAuditLog(db, request, "DEVELOPER_ALERT", message.slice(0, 200));
+        queueAdminPush(context, sendAdminPush(db, env, {
+          title: "تنبيه للمطوّر",
+          body: message.slice(0, 160),
+          data: { type: "developer_alert", section: "developer", alert_id: result.meta.last_row_id },
+          permissions: ["app_releases.manage"],
+          excludeUserId: actor.id,
+        }));
+        return jsonResponse({ ok: true, id: String(result.meta.last_row_id) }, 201, origin);
+      }
+      if (path === "/admin/notifications/alerts/read" && method === "POST") {
+        if (!isDeveloperRecipient) return jsonResponse({ error: "ليس لديك صلاحية إشعارات التطبيق." }, 403, origin);
+        await db.prepare(
+          `INSERT OR IGNORE INTO developer_alert_reads (alert_id, user_id)
+           SELECT id, ? FROM developer_alerts`
+        ).bind(actor.id).run();
+        return jsonResponse({ ok: true }, 200, origin);
+      }
+      if (path === "/admin/notifications/push-token" && ["POST", "DELETE"].includes(method)) {
+        await ensureAdminPushTable(db);
+        const token = String((await request.json().catch(() => ({}))).registration_token || "").trim();
+        if (token.length < 20 || token.length > 4096 || /\s/.test(token)) {
+          return jsonResponse({ error: "رمز الجهاز غير صالح." }, 400, origin);
+        }
+        if (method === "POST") {
+          await db.prepare(`INSERT INTO admin_push_devices (registration_token, user_id, platform, updated_at)
+            VALUES (?, ?, 'android', datetime('now'))
+            ON CONFLICT(registration_token) DO UPDATE SET user_id = excluded.user_id, updated_at = datetime('now')`)
+            .bind(token, actor.id).run();
+        } else {
+          await db.prepare("DELETE FROM admin_push_devices WHERE user_id = ? AND registration_token = ?")
+            .bind(actor.id, token).run();
+        }
+        return jsonResponse({ ok: true }, 200, origin);
+      }
+      if (path === "/admin/notifications/push-test" && method === "POST") {
+        const result = await sendAdminPush(db, env, {
+          title: "اختبار إشعارات الإدارة",
+          body: "إشعارات تطبيق الإدارة تعمل على هذا الجهاز.",
+          data: { type: "test", section: "overview" },
+          onlyUserId: actor.id,
+        }).catch(() => ({ registered: 0, accepted: 0, failures: ["service_account_or_oauth_error"] }));
+        return jsonResponse(result, 200, origin);
+      }
+      return jsonResponse({ error: "الطريقة غير مدعومة." }, 405, origin);
     }
 
     if (path === "/auth/change-password" && method === "POST") {
@@ -3184,6 +3543,12 @@ async function handleApiRoute(request, env, url, context) {
         .catch((error) => console.warn("Question saved; push delivery unavailable", error?.message || "unknown error"));
       if (context?.waitUntil) context.waitUntil(pushDelivery);
       else await pushDelivery;
+      queueAdminPush(context, sendAdminPush(db, env, {
+        title: "سؤال جديد للشيخ",
+        body: "وصل سؤال جديد بانتظار الإجابة.",
+        data: { type: "sheikh_question", section: "questions", question_id: created.id },
+        permissions: ["questions.answer", "questions.moderate"],
+      }));
       return jsonResponse(created, 201, origin);
     }
     if (path.startsWith("/questions/") && ["PUT", "PATCH"].includes(method)) {
