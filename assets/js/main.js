@@ -895,8 +895,24 @@ function sessionHasPermission(session, permission) {
   return sessionPermissions(session).includes(permission);
 }
 
-/* تنبيه تحديث شكل الإدارة: يظهر مرة واحدة لكل حساب إداري/تشغيلي، لا للزائر ولا للمشاهد */
-const ADMIN_NOTICE_VERSION = "admin-ux-2026-12-13";
+/* إصدار تطبيق الإدارة للأندرويد: المكان الوحيد لتحديث رقم الإصدار والجديد فيه عند كل إصدار قادم.
+   يغذّي الإشعار العائم بعد تسجيل الدخول وقسم «تطبيق الإدارة» في اللوحة معاً. */
+const ADMIN_APP_RELEASE = {
+  version: "1.0.2",
+  sizeLabel: "38.3 ميغابايت",
+  downloadUrl: "https://github.com/amarnasir632-bit/-DSACMS-Admin-App-/releases/download/admin-latest/dsacms-admin.apk",
+  iconUrl: "https://raw.githubusercontent.com/amarnasir632-bit/-DSACMS-Admin-App-/main/assets/icon.png",
+  whatsNew: [
+    "إصلاح الأزرار والشرائح التي كانت تظهر فارغة بلا نص.",
+    "إمكانية تغيير صورة الملف الشخصي من داخل التطبيق.",
+    "شارات إشعارات داخل التطبيق وبطاقة «يحتاج انتباهك» في النظرة العامة.",
+    "زر «تنبيه المطوّر» لإرسال تنبيه عند الحاجة.",
+    "تسجيل الجهاز لاستقبال الإشعارات داخل التطبيق.",
+  ],
+};
+
+/* تنبيه إصدار تطبيق الإدارة: يظهر مرة واحدة لكل حساب ولكل إصدار، لا للزائر ولا للمشاهد */
+const ADMIN_NOTICE_VERSION = `admin-app-${ADMIN_APP_RELEASE.version}`;
 function adminNoticeStorageKey(session) {
   return `dsacms:admin-notice:${ADMIN_NOTICE_VERSION}:${session?.id || session?.username || "account"}`;
 }
@@ -933,23 +949,45 @@ function maybeShowAdminNotice(session) {
     <button type="button" class="admin-notice__close" aria-label="إغلاق التنبيه">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
-    <h2 id="admin-notice-title">تم تحديث لوحة الإدارة</h2>
-    <p id="admin-notice-text">حسّنا مظهر لوحة الإدارة وطريقة استخدامها، ولا سيما من الهاتف، لتيسير الوصول إلى الأقسام والمهام اليومية. وإذا واجهتم ما يختلف عما اعتدتموه، فتفضلوا بمراجعة دليل الاستخدام.</p>
+    <p class="admin-notice__eyebrow">تطبيق الإدارة للأندرويد</p>
+    <h2 id="admin-notice-title">إصدار جديد جاهز: ${escapeHTML(ADMIN_APP_RELEASE.version)}</h2>
+    <div id="admin-notice-text">
+      <p>الجديد في هذا الإصدار:</p>
+      <ul class="admin-notice__list">${ADMIN_APP_RELEASE.whatsNew.map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>
+    </div>
     <div class="admin-notice__actions">
-      <button type="button" class="btn btn--primary" data-admin-notice-done>تم</button>
-      <button type="button" class="btn btn--outline" data-admin-notice-guide>عرض دليل الاستخدام</button>
+      <button type="button" class="btn btn--primary" data-admin-notice-download>تحميل</button>
+      <button type="button" class="btn btn--outline" data-admin-notice-later>لاحقاً</button>
     </div>`;
   document.body.appendChild(box);
   requestAnimationFrame(() => box.classList.add("is-visible"));
-  const close = async (goGuide) => {
+  const close = async (goDownload) => {
     box.classList.remove("is-visible");
     await markAdminNoticeSeen(session);
     box.remove();
-    if (goGuide) window.location.href = "/pages/admin-guide.html";
+    if (goDownload) {
+      const tab = document.querySelector('#dash-tabs button[data-tab="admin-app"]');
+      if (tab) tab.click();
+      else window.location.href = "/pages/dashboard#admin-app";
+    }
   };
-  box.querySelector("[data-admin-notice-done]").addEventListener("click", () => close(false));
+  box.querySelector("[data-admin-notice-later]").addEventListener("click", () => close(false));
   box.querySelector(".admin-notice__close").addEventListener("click", () => close(false));
-  box.querySelector("[data-admin-notice-guide]").addEventListener("click", () => close(true));
+  box.querySelector("[data-admin-notice-download]").addEventListener("click", () => close(true));
+}
+
+/* قسم «تطبيق الإدارة» في اللوحة: يُملأ من ADMIN_APP_RELEASE حتى يكون التحديث من مكان واحد */
+function renderAdminAppPanel() {
+  const panel = document.querySelector("#panel-admin-app");
+  if (!panel) return;
+  const versionEl = panel.querySelector("[data-admin-app-version]");
+  if (versionEl) versionEl.textContent = `الإصدار ${ADMIN_APP_RELEASE.version} · أندرويد · ${ADMIN_APP_RELEASE.sizeLabel}`;
+  const listEl = panel.querySelector("[data-admin-app-whats-new]");
+  if (listEl) listEl.innerHTML = ADMIN_APP_RELEASE.whatsNew.map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+  const downloadEl = panel.querySelector("[data-admin-app-download]");
+  if (downloadEl) downloadEl.href = ADMIN_APP_RELEASE.downloadUrl;
+  const iconEl = panel.querySelector("[data-admin-app-icon]");
+  if (iconEl) iconEl.src = ADMIN_APP_RELEASE.iconUrl;
 }
 
 function getSession() {
@@ -3678,6 +3716,8 @@ async function initDashboard() {
   tabs.forEach((t) =>
     t.addEventListener("click", () => switchTab(t.dataset.tab))
   );
+  renderAdminAppPanel();
+  if (window.location.hash === "#admin-app") switchTab("admin-app");
   document.querySelectorAll("[data-mobile-tab]").forEach((button) =>
     button.addEventListener("click", () => switchTab(button.dataset.mobileTab))
   );

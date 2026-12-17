@@ -5018,3 +5018,11 @@ body.dash-loading .dash-nav [data-admin-only],body.dash-loading .dash-nav [data-
 .khutba-review__answer { padding: .75rem; border-inline-start: 3px solid #c49d54; background: var(--color-surface, #fff); border-radius: .5rem; }
 .khutba-reviews-form { margin-block-start: 1.25rem; display: grid; gap: .75rem; }
 .khutba-reviews-form .btn { width: 100%; min-height: 48px; }
+
+/* قسم تطبيق الإدارة داخل اللوحة + قائمة الجديد في الإشعار العائم */
+.admin-app-card{max-width:36rem;margin-inline:auto;text-align:center}
+.admin-app-card__title{font-family:var(--font-heading);font-size:clamp(1.6rem,5vw,2.2rem);line-height:1.4;margin:.4rem 0 .6rem;color:var(--text-primary)}
+.admin-app-card__whats-new{text-align:start;max-width:30rem;margin:1rem auto 0;padding:1rem 1.1rem;border:1px solid #e7dcc4;border-inline-start:5px solid #C9A24B;border-radius:1rem;background:#F7F3E8;color:#14213D}
+.admin-app-card__whats-new h4{margin:0 0 .5rem;font-family:var(--font-heading);font-size:1.1rem;color:#14213D}
+.admin-app-card__whats-new ul,.admin-notice__list{margin:0;padding-inline-start:1.2rem;line-height:1.9}
+.admin-notice__list{margin-block-start:.35rem}
