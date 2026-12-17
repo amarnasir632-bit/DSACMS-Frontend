@@ -33,10 +33,10 @@ const APP_RELEASE_MAX_BYTES = 95 * 1024 * 1024;
    عبر GET /api/admin-app/release للتحقق من وجود إصدار أحدث.
    عند كل إصدار قادم حدّث هذا الثابت فقط. */
 const ADMIN_APP_RELEASE = {
-  version: "1.0.7",
-  versionCode: 224,
+  version: "1.0.8",
+  versionCode: 225,
   sizeLabel: "39.7 ميغابايت",
-  sizeBytes: 41614115,
+  sizeBytes: 41614153,
   downloadUrl: "https://github.com/amarnasir632-bit/-DSACMS-Admin-App-/releases/download/admin-latest/dsacms-admin.apk",
   iconUrl: "https://raw.githubusercontent.com/amarnasir632-bit/-DSACMS-Admin-App-/main/assets/icon.png",
   whatsNew: ["إصلاح التوقيع حتى تُثبَّت التحديثات فوق النسخة الحالية دون حذفها.", "ضغط الصوت قبل الرفع بصيغة Opus أحادية القناة لتقليل حجم الملفات، بمعدلات 32 أو 48 أو 64 كيلوبت في الثانية حسب اختيارك.", "إن لم يدعم الجهاز مشفّر Opus يُضغط الصوت بصيغة AAC داخل ملف m4a بالمعدل نفسه.", "زرّ بصمة ظاهر دائماً متى دعم الجهاز البصمة، مع إرشاد إلى التفعيل من داخل التطبيق قبل تفعيله.", "تسجيل الخروج لا يلغي تفعيل البصمة.", "الثيم الفاتح هو الثيم الافتراضي.",
