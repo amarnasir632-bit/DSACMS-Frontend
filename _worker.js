@@ -33,18 +33,19 @@ const APP_RELEASE_MAX_BYTES = 95 * 1024 * 1024;
    عبر GET /api/admin-app/release للتحقق من وجود إصدار أحدث.
    عند كل إصدار قادم حدّث هذا الثابت فقط. */
 const ADMIN_APP_RELEASE = {
-  version: "1.0.2",
-  versionCode: 215,
-  sizeLabel: "38.3 ميغابايت",
-  sizeBytes: 40124425,
+  version: "1.0.3",
+  versionCode: 216,
+  sizeLabel: "38.6 ميغابايت",
+  sizeBytes: 40454499,
   downloadUrl: "https://github.com/amarnasir632-bit/-DSACMS-Admin-App-/releases/download/admin-latest/dsacms-admin.apk",
   iconUrl: "https://raw.githubusercontent.com/amarnasir632-bit/-DSACMS-Admin-App-/main/assets/icon.png",
   whatsNew: [
+    "يتحقق التطبيق عند فتحه من وجود إصدار أحدث، وينبّهك إلى تحميله.",
+    "يظهر حوار «الجديد في الإصدار» مرة واحدة بعد التحديث ليعرض ما أُضيف.",
     "إصلاح الأزرار والشرائح التي كانت تظهر فارغة بلا نص.",
     "إمكانية تغيير صورة الملف الشخصي من داخل التطبيق.",
     "شارات إشعارات داخل التطبيق وبطاقة «يحتاج انتباهك» في النظرة العامة.",
     "زر «تنبيه المطوّر» لإرسال تنبيه عند الحاجة.",
-    "تسجيل الجهاز لاستقبال الإشعارات داخل التطبيق.",
   ],
 };
 
