@@ -895,49 +895,49 @@ function sessionHasPermission(session, permission) {
   return sessionPermissions(session).includes(permission);
 }
 
-/* إصدار تطبيق الإدارة للأندرويد: المكان الوحيد لتحديث رقم الإصدار والجديد فيه عند كل إصدار قادم.
-   يغذّي الإشعار العائم بعد تسجيل الدخول وقسم «تطبيق الإدارة» في اللوحة معاً. */
-const ADMIN_APP_RELEASE = {
-  version: "1.0.2",
-  sizeLabel: "38.3 ميغابايت",
-  downloadUrl: "https://github.com/amarnasir632-bit/-DSACMS-Admin-App-/releases/download/admin-latest/dsacms-admin.apk",
-  iconUrl: "https://raw.githubusercontent.com/amarnasir632-bit/-DSACMS-Admin-App-/main/assets/icon.png",
-  whatsNew: [
-    "إصلاح الأزرار والشرائح التي كانت تظهر فارغة بلا نص.",
-    "إمكانية تغيير صورة الملف الشخصي من داخل التطبيق.",
-    "شارات إشعارات داخل التطبيق وبطاقة «يحتاج انتباهك» في النظرة العامة.",
-    "زر «تنبيه المطوّر» لإرسال تنبيه عند الحاجة.",
-    "تسجيل الجهاز لاستقبال الإشعارات داخل التطبيق.",
-  ],
-};
+/* بيانات إصدار تطبيق الإدارة من الخادم GET /api/admin-app/release:
+   مصدرها الوحيد ثابت الإصدار في _worker.js، ويقرأها التطبيق نفسه للتحقق من تحديث. */
+let adminAppReleasePromise = null;
+function loadAdminAppRelease() {
+  if (!adminAppReleasePromise) {
+    adminAppReleasePromise = fetchApi("/admin-app/release")
+      .then((data) => (data && data.version && data.downloadUrl ? data : null))
+      .catch(() => null);
+  }
+  return adminAppReleasePromise;
+}
 
 /* تنبيه إصدار تطبيق الإدارة: يظهر مرة واحدة لكل حساب ولكل إصدار، لا للزائر ولا للمشاهد */
-const ADMIN_NOTICE_VERSION = `admin-app-${ADMIN_APP_RELEASE.version}`;
-function adminNoticeStorageKey(session) {
-  return `dsacms:admin-notice:${ADMIN_NOTICE_VERSION}:${session?.id || session?.username || "account"}`;
+function adminNoticeVersion(release) {
+  return `admin-app-${release.version}`;
+}
+function adminNoticeStorageKey(session, release) {
+  return `dsacms:admin-notice:${adminNoticeVersion(release)}:${session?.id || session?.username || "account"}`;
 }
 function isAdminNoticeEligible(session) {
   if (!session?.token) return false;
   if (normalizeRole(session.role) === "viewer") return false;
   return sessionPermissions(session).length > 0;
 }
-async function markAdminNoticeSeen(session) {
-  try { localStorage.setItem(adminNoticeStorageKey(session), "1"); } catch (_) {}
+async function markAdminNoticeSeen(session, release) {
+  try { localStorage.setItem(adminNoticeStorageKey(session, release), "1"); } catch (_) {}
   const current = getSession();
-  if (current) store.write(STORE.session, { ...current, adminNoticeSeen: ADMIN_NOTICE_VERSION });
+  if (current) store.write(STORE.session, { ...current, adminNoticeSeen: adminNoticeVersion(release) });
   try {
     await fetchApi("/auth/admin-notice-seen", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: ADMIN_NOTICE_VERSION }),
+      body: JSON.stringify({ version: adminNoticeVersion(release) }),
     });
   } catch (_) { /* الحفظ المحلي يمنع التكرار على هذا الجهاز إن تعذر الخادم */ }
 }
-function maybeShowAdminNotice(session) {
+async function maybeShowAdminNotice(session) {
   if (!isAdminNoticeEligible(session)) return;
-  if (session.adminNoticeSeen === ADMIN_NOTICE_VERSION) return;
+  const release = await loadAdminAppRelease();
+  if (!release) return;
+  if (session.adminNoticeSeen === adminNoticeVersion(release)) return;
   try {
-    if (localStorage.getItem(adminNoticeStorageKey(session))) return;
+    if (localStorage.getItem(adminNoticeStorageKey(session, release))) return;
   } catch (_) {}
   if (document.querySelector(".admin-notice")) return;
   const box = document.createElement("section");
@@ -950,10 +950,10 @@ function maybeShowAdminNotice(session) {
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
     </button>
     <p class="admin-notice__eyebrow">تطبيق الإدارة للأندرويد</p>
-    <h2 id="admin-notice-title">إصدار جديد جاهز: ${escapeHTML(ADMIN_APP_RELEASE.version)}</h2>
+    <h2 id="admin-notice-title">إصدار جديد جاهز: ${escapeHTML(release.version)}</h2>
     <div id="admin-notice-text">
       <p>الجديد في هذا الإصدار:</p>
-      <ul class="admin-notice__list">${ADMIN_APP_RELEASE.whatsNew.map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>
+      <ul class="admin-notice__list">${(release.whatsNew || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>
     </div>
     <div class="admin-notice__actions">
       <button type="button" class="btn btn--primary" data-admin-notice-download>تحميل</button>
@@ -963,7 +963,7 @@ function maybeShowAdminNotice(session) {
   requestAnimationFrame(() => box.classList.add("is-visible"));
   const close = async (goDownload) => {
     box.classList.remove("is-visible");
-    await markAdminNoticeSeen(session);
+    await markAdminNoticeSeen(session, release);
     box.remove();
     if (goDownload) {
       const tab = document.querySelector('#dash-tabs button[data-tab="admin-app"]');
@@ -976,18 +976,20 @@ function maybeShowAdminNotice(session) {
   box.querySelector("[data-admin-notice-download]").addEventListener("click", () => close(true));
 }
 
-/* قسم «تطبيق الإدارة» في اللوحة: يُملأ من ADMIN_APP_RELEASE حتى يكون التحديث من مكان واحد */
-function renderAdminAppPanel() {
+/* قسم «تطبيق الإدارة» في اللوحة: يُملأ من نقطة نهاية الإصدار في الخادم */
+async function renderAdminAppPanel() {
   const panel = document.querySelector("#panel-admin-app");
   if (!panel) return;
+  const release = await loadAdminAppRelease();
+  if (!release) return;
   const versionEl = panel.querySelector("[data-admin-app-version]");
-  if (versionEl) versionEl.textContent = `الإصدار ${ADMIN_APP_RELEASE.version} · أندرويد · ${ADMIN_APP_RELEASE.sizeLabel}`;
+  if (versionEl) versionEl.textContent = `الإصدار ${release.version} · أندرويد · ${release.sizeLabel}`;
   const listEl = panel.querySelector("[data-admin-app-whats-new]");
-  if (listEl) listEl.innerHTML = ADMIN_APP_RELEASE.whatsNew.map((item) => `<li>${escapeHTML(item)}</li>`).join("");
+  if (listEl) listEl.innerHTML = (release.whatsNew || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("");
   const downloadEl = panel.querySelector("[data-admin-app-download]");
-  if (downloadEl) downloadEl.href = ADMIN_APP_RELEASE.downloadUrl;
+  if (downloadEl) downloadEl.href = release.downloadUrl;
   const iconEl = panel.querySelector("[data-admin-app-icon]");
-  if (iconEl) iconEl.src = ADMIN_APP_RELEASE.iconUrl;
+  if (iconEl) iconEl.src = release.iconUrl;
 }
 
 function getSession() {

@@ -28,6 +28,26 @@ const PAGE_ALIASES = {
 
 const APP_RELEASE_MAX_BYTES = 95 * 1024 * 1024;
 
+/* إصدار تطبيق الإدارة للأندرويد: المصدر الوحيد لبيانات الإصدار.
+   يقرأه قسم «تطبيق الإدارة» والإشعار العائم في اللوحة، ويقرأه التطبيق نفسه
+   عبر GET /api/admin-app/release للتحقق من وجود إصدار أحدث.
+   عند كل إصدار قادم حدّث هذا الثابت فقط. */
+const ADMIN_APP_RELEASE = {
+  version: "1.0.2",
+  versionCode: 215,
+  sizeLabel: "38.3 ميغابايت",
+  sizeBytes: 40124425,
+  downloadUrl: "https://github.com/amarnasir632-bit/-DSACMS-Admin-App-/releases/download/admin-latest/dsacms-admin.apk",
+  iconUrl: "https://raw.githubusercontent.com/amarnasir632-bit/-DSACMS-Admin-App-/main/assets/icon.png",
+  whatsNew: [
+    "إصلاح الأزرار والشرائح التي كانت تظهر فارغة بلا نص.",
+    "إمكانية تغيير صورة الملف الشخصي من داخل التطبيق.",
+    "شارات إشعارات داخل التطبيق وبطاقة «يحتاج انتباهك» في النظرة العامة.",
+    "زر «تنبيه المطوّر» لإرسال تنبيه عند الحاجة.",
+    "تسجيل الجهاز لاستقبال الإشعارات داخل التطبيق.",
+  ],
+};
+
 /* ----------------------------------------------------------------------
    نظام الصلاحيات والأدوار (RBAC قابل للتوسع) — الخادم هو المرجع
    مفاتيح الصلاحيات ثابتة ومحدودة، والأدوار (مدمجة أو مخصصة) مجموعات منها
@@ -1587,6 +1607,12 @@ async function handleApiRoute(request, env, url, context) {
         code: "MUST_CHANGE_PASSWORD",
       }, 403, origin);
     }
+  }
+
+  /* بيانات إصدار تطبيق الإدارة: قراءة عامة بلا أسرار، يقرأها التطبيق للتحقق من تحديث
+     وتقرأها لوحة الإدارة للإشعار العائم وقسم التطبيق، من مصدر واحد ADMIN_APP_RELEASE */
+  if (path === "/admin-app/release" && method === "GET") {
+    return jsonResponse({ ...ADMIN_APP_RELEASE }, 200, origin);
   }
 
   if (path === "/app-release" && method === "GET") {
